@@ -3,6 +3,7 @@ package com.yoyolee.bettersinglebiome.client.screen;
 import com.yoyolee.bettersinglebiome.terrain.ClimateBox;
 import com.yoyolee.bettersinglebiome.terrain.ClimateRegion;
 import com.yoyolee.bettersinglebiome.world.ContinentSettings;
+import com.yoyolee.bettersinglebiome.world.IslandSettings;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeSource;
@@ -227,6 +228,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 		heightSlider.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.terrain_height.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.terrain_height"), heightSlider));
 		this.addContinentRows(rows);
+		this.addIslandRows(rows);
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.water")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.fluid"),
@@ -348,6 +350,45 @@ public class SingleBiomeSettingsScreen extends Screen {
 
 	private Component dimensionLabel(final List<Holder<Biome>> biomes) {
 		return biomes.isEmpty() ? Component.translatable("bettersinglebiome.dimensions.vanilla") : biomeListName(biomes);
+	}
+
+	private void addIslandRows(final List<RowList.Row> rows) {
+		CycleButton<Boolean> toggle = this.toggle(this.config.islands.isPresent(), value -> {
+			this.config.islands = value
+				? Optional.of(IslandSettings.defaults(this.context.worldgenLoadContext().lookupOrThrow(Registries.NOISE).getOrThrow(IslandSettings.NOISE)))
+				: Optional.empty();
+			this.rebuildRows();
+		});
+		toggle.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.islands.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands"), toggle));
+		if (this.config.islands.isEmpty()) {
+			return;
+		}
+		IslandSettings islands = this.config.islands.get();
+		RangeSlider coverage = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), 0.05F, 0.95F, islands.coverage(), () -> 0.05, () -> 0.95,
+			value -> this.updateIslands(i -> i.with((float) value, i.size(), i.altitude(), i.thickness()))) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.literal(Math.round(this.currentValue() * 100) + "%"));
+			}
+		};
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.coverage"), coverage));
+		RangeSlider size = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), 0.25F, 4.0F, islands.size(), () -> 0.25, () -> 4.0,
+			value -> this.updateIslands(i -> i.with(i.coverage(), (float) value, i.altitude(), i.thickness()))) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.literal(String.format(java.util.Locale.ROOT, "×%.2f", this.currentValue())));
+			}
+		};
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.size"), size));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.altitude"),
+			blockSlider(48, 200, islands.altitude(), value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), value, i.thickness())))));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.thickness"),
+			blockSlider(8, 128, islands.thickness(), value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), i.altitude(), value)))));
+	}
+
+	private void updateIslands(final java.util.function.UnaryOperator<IslandSettings> change) {
+		this.config.islands = this.config.islands.map(change);
 	}
 
 	private enum ContinentChoice { OFF, OCEAN, VOID }

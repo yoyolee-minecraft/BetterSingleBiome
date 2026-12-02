@@ -44,10 +44,18 @@ public abstract class ChunkGeneratorMixin {
 	private void bettersinglebiome$skipDisabledStructure(
 		final CallbackInfoReturnable<Boolean> cir,
 		@Local(argsOnly = true) final StructureSet.StructureSelectionEntry selected,
-		@Local(argsOnly = true) final net.minecraft.world.level.ChunkPos sourceChunkPos
+		@Local(argsOnly = true) final net.minecraft.world.level.ChunkPos sourceChunkPos,
+		@Local(argsOnly = true) final net.minecraft.world.level.levelgen.RandomState randomState
 	) {
 		SingleBiomeConfig config = SingleBiomeSource.configOf(this.biomeSource);
 		if (config != null && config.isStructureDisabled(selected.structure())) {
+			cir.setReturnValue(false);
+			return;
+		}
+		// No structures over the void between floating islands.
+		if (config != null && config.islands().isPresent() && randomState.sampleBlockValueUncached(
+			com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.islandMask(config.islands().get()),
+			sourceChunkPos.getMiddleBlockX(), 0, sourceChunkPos.getMiddleBlockZ()) <= 0.05F) {
 			cir.setReturnValue(false);
 			return;
 		}

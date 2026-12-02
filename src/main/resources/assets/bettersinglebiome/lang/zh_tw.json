@@ -139,5 +139,11 @@
 	"bettersinglebiome.blocks_count": "%s 格",
 	"bettersinglebiome.structures.spacing": "生成間距",
 	"bettersinglebiome.structures.spacing_help": "同種結構之間的距離。×0.5 代表間距減半（數量約為四倍），×2 代表間距加倍。要塞會改為調整環狀分布的距離。",
-	"bettersinglebiome.structures.spacing_all": "所有結構"
+	"bettersinglebiome.structures.spacing_all": "所有結構",
+	"bettersinglebiome.islands": "浮空島",
+	"bettersinglebiome.islands.tooltip": "把地形抬升成漂浮在虛空上的島嶼，島上保留所選生態域的丘陵與河流。不會生成海水，虛空中也不會生成結構。島嶼形狀參考 Klinbee 的 Aetherial Islands 資料包（MIT 授權）。",
+	"bettersinglebiome.islands.coverage": "島嶼覆蓋率",
+	"bettersinglebiome.islands.size": "島嶼大小",
+	"bettersinglebiome.islands.altitude": "島嶼高度",
+	"bettersinglebiome.islands.thickness": "島底深度"
 }

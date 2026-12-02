@@ -122,6 +122,10 @@ public final class PreviewMap {
 						continue;
 					}
 					if (!state.getFluidState().isEmpty()) {
+						if (config.islands().isPresent()) {
+							// No seas with floating islands (the real generator replaces the fluid picker).
+							continue;
+						}
 						if (fluidOnTop == 0) {
 							fluidOnTop = state.getFluidState().getType().isSame(Fluids.LAVA) ? (byte) 2 : (byte) 1;
 						}

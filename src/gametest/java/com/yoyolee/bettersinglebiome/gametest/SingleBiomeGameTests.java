@@ -670,4 +670,45 @@ public class SingleBiomeGameTests {
 			.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_PLAINS)).isEmpty(), "Villages not locatable");
 		helper.succeed();
 	}
+
+	@GameTest
+	public void floatingIslands(final GameTestHelper helper) {
+		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
+			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
+		double previousLand = -1;
+		for (float coverage : new float[]{0.25F, 0.6F}) {
+			SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
+			builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(coverage, 1.0F, 100, 48));
+			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			RandomState randomState = randomState(helper, generator);
+			int land = 0, columns = 0;
+			for (int x = -2048; x < 2048; x += 64) {
+				for (int z = -2048; z < 2048; z += 64) {
+					NoiseColumn column = generator.getBaseColumn(x, z, HEIGHT, randomState);
+					boolean solid = false;
+					for (int y = -64; y < 320; y++) {
+						BlockState state = column.getBlock(y);
+						check(helper, state.getFluidState().isEmpty() || y > 0, "Sea or lava ocean under the islands at " + x + "," + y + "," + z);
+						if (y < 20) {
+							check(helper, state.isAir() || !state.getFluidState().isEmpty(), "Ground below the islands at " + x + "," + y + "," + z);
+						}
+						solid |= !state.isAir() && state.getFluidState().isEmpty();
+					}
+					columns++;
+					if (solid) land++;
+				}
+			}
+			double fraction = (double) land / columns;
+			check(helper, fraction > 0.1 && fraction < 0.9, "Island coverage " + coverage + " gave land fraction " + fraction);
+			check(helper, fraction > previousLand, "More coverage should give more land: " + previousLand + " -> " + fraction);
+			previousLand = fraction;
+			NoiseColumn spawn = generator.getBaseColumn(0, 0, HEIGHT, randomState);
+			boolean spawnLand = false;
+			for (int y = 60; y < 320; y++) {
+				spawnLand |= !spawn.getBlock(y).isAir() && spawn.getBlock(y).getFluidState().isEmpty();
+			}
+			check(helper, spawnLand, "There must be an island at the spawn");
+		}
+		helper.succeed();
+	}
 }

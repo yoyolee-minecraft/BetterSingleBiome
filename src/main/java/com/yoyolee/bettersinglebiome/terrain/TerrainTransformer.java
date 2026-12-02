@@ -59,6 +59,7 @@ public final class TerrainTransformer {
 		Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post = new HashMap<>();
 		addHeightScale(config.terrainHeight(), post);
 		config.continent().ifPresent(continent -> addContinent(base.noiseRouter(), continent, replacements, post));
+		config.islands().ifPresent(islands -> addIslandLift(islands, base.seaLevel(), post));
 		Rewriter rewriter = new Rewriter(replacements, post, !config.noiseCaves());
 		NoiseRouter router = base.noiseRouter();
 		// The climate fields stay raw: SingleBiomeSource projects them itself for surface biomes and
@@ -71,10 +72,12 @@ public final class TerrainTransformer {
 			rewriter.rewrite(router.depth()),
 			router.ridges(),
 			rewriter.rewrite(router.chunkSurfaceLevel()),
-			voidOutside(config, rewriter.rewrite(router.finalDensity()))
+			islandShape(config, voidOutside(config, rewriter.rewrite(router.finalDensity())))
 		);
 
-		Optional<Aquifer.Config> aquifers = config.aquifers()
+		// Aquifers pick their own water and lava levels in open air, which would fill the void under
+		// floating islands, so they are off in that mode.
+		Optional<Aquifer.Config> aquifers = config.aquifers() && config.islands().isEmpty()
 			? base.aquifers().map(aquifer -> new Aquifer.Config(
 				rewriter.rewrite(aquifer.barrierNoise()),
 				rewriter.rewrite(aquifer.fluidLevelFloodednessNoise()),
@@ -111,7 +114,7 @@ public final class TerrainTransformer {
 		return new NoiseGeneratorSettings(
 			base.noiseSettings(),
 			defaultBlock,
-			config.fluid().apply(base.defaultFluid()),
+			config.islands().isPresent() ? net.minecraft.world.level.block.Blocks.AIR.defaultBlockState() : config.fluid().apply(base.defaultFluid()),
 			newRouter,
 			materialRule,
 			spawnTarget,
@@ -232,6 +235,68 @@ public final class TerrainTransformer {
 				distanceFromOrigin(), continent.edge() - 8, continent.edge(), 64.0F, -64.0F
 			)))
 			.orElse(finalDensity);
+	}
+
+	/** Raises the whole terrain so that its sea level sits at the island altitude. */
+	private static void addIslandLift(
+		final com.yoyolee.bettersinglebiome.world.IslandSettings islands, final int seaLevel,
+		final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post
+	) {
+		// One unit of offset moves the surface by 128 blocks (the depth gradient spans 3 units over 384 blocks).
+		float lift = (islands.altitude() - seaLevel) / 128.0F;
+		// Towards an island's rim the terrain settles to the island's base level, the way vanilla land
+		// slopes down to a coast, so islands get gentle edges instead of cliffs.
+		DensityFunction inland = DensityFunctions.cache(DensityFunctions.clampedMap(islandMask(islands), 0.0F, 0.45F, 0.0F, 1.0F));
+		DensityFunction rimLevel = DensityFunctions.constant(NoiseRouterData.GLOBAL_OFFSET + lift);
+		// A high factor squashes the 3D noise, so rims stay smooth instead of growing stone spires.
+		DensityFunction rimFactor = DensityFunctions.constant(8.0F);
+		for (OverworldFunctionSet<ResourceKey<DensityFunction>> set : FUNCTION_SETS) {
+			java.util.function.UnaryOperator<DensityFunction> previous = post.getOrDefault(set.offset(), java.util.function.UnaryOperator.identity());
+			post.put(set.offset(), offset -> DensityFunctions.lerp(
+				inland, rimLevel, DensityFunctions.add(previous.apply(offset), DensityFunctions.constant(lift))
+			));
+			java.util.function.UnaryOperator<DensityFunction> previousFactor = post.getOrDefault(set.factor(), java.util.function.UnaryOperator.identity());
+			post.put(set.factor(), factor -> DensityFunctions.lerp(inland, rimFactor, previousFactor.apply(factor)));
+		}
+	}
+
+	/**
+	 * Island mask: positive inside an island, growing towards its middle. There is always an island
+	 * at the world origin so players never spawn over the void.
+	 */
+	public static DensityFunction islandMask(final com.yoyolee.bettersinglebiome.world.IslandSettings islands) {
+		// coverage 0.5 -> threshold 0; the noise is roughly symmetric around 0 with most values in [-0.6, 0.6].
+		float threshold = (0.5F - islands.coverage()) * 0.9F;
+		DensityFunction noise = DensityFunctions.noise(islands.noise(), 0.85 / islands.size(), 0.0);
+		DensityFunction mask = DensityFunctions.add(noise, DensityFunctions.constant(-threshold));
+		DensityFunction spawnIsland = DensityFunctions.clampedMap(distanceFromOrigin(), 48.0F, 200.0F, 0.3F, -1.0F);
+		return DensityFunctions.cache(DensityFunctions.max(mask, spawnIsland));
+	}
+
+	/**
+	 * Cuts the lifted terrain into islands: solid only above an underside that hangs deeper towards the
+	 * island's middle, and below a cap that pulls the surface down near the island's edge.
+	 */
+	private static DensityFunction islandShape(final SingleBiomeConfig config, final DensityFunction finalDensity) {
+		if (config.islands().isEmpty()) {
+			return finalDensity;
+		}
+		com.yoyolee.bettersinglebiome.world.IslandSettings islands = config.islands().get();
+		DensityFunction mask = islandMask(islands);
+		DensityFunction y = DensityFunctions.yClampedGradient(-2048, 2048, -2048.0F, 2048.0F);
+		// The underside hangs deeper towards the middle; the cap only trims stray terrain at the very rim
+		// (the surface itself already settles to the base level there, see addIslandLift).
+		// Bowl-shaped underside: depth grows with the square root of how far inside the island we are.
+		DensityFunction depth = DensityFunctions.mul(
+			DensityFunctions.clampedMap(mask, 0.0F, 0.6F, 0.0F, 1.0F).sqrt(), DensityFunctions.constant(islands.thickness() - 3.0F)
+		);
+		DensityFunction underside = DensityFunctions.sub(DensityFunctions.constant(islands.altitude() - 3.0F), depth);
+		DensityFunction cap = DensityFunctions.clampedMap(mask, 0.0F, 0.08F, islands.altitude() + 4.0F, islands.altitude() + 400.0F);
+		DensityFunction aboveUnderside = DensityFunctions.mul(DensityFunctions.sub(y, underside), DensityFunctions.constant(1.0F / 16.0F));
+		DensityFunction belowCap = DensityFunctions.mul(DensityFunctions.sub(cap, y), DensityFunctions.constant(1.0F / 16.0F));
+		DensityFunction insideIsland = DensityFunctions.mul(mask, DensityFunctions.constant(64.0F));
+		DensityFunction shape = DensityFunctions.min(DensityFunctions.min(aboveUnderside, belowCap), insideIsland);
+		return DensityFunctions.min(finalDensity, shape);
 	}
 
 	private static Optional<ResourceKey<DensityFunction>> referencedKey(final DensityFunction function) {

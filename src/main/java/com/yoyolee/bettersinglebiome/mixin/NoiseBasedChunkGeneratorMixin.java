@@ -74,6 +74,11 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 		this.bettersinglebiome$baseSettings = baseSettings;
 		this.globalFluidPicker = Suppliers.memoize(() -> {
 			Aquifer.FluidPicker picker = createFluidPicker(this.bettersinglebiome$effectiveSettings(baseSettings).value());
+			if (config.islands().isPresent()) {
+				// Floating islands: no sea and no lava ocean below them.
+				Aquifer.FluidStatus none = new Aquifer.FluidStatus(Integer.MIN_VALUE, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+				return (x, y, z) -> none;
+			}
 			// A continent surrounded by void gets no sea in its coast band: it would pour off the edge.
 			return config.continent()
 				.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)

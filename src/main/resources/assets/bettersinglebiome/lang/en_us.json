@@ -139,5 +139,11 @@
 	"bettersinglebiome.blocks_count": "%s blocks",
 	"bettersinglebiome.structures.spacing": "Spacing",
 	"bettersinglebiome.structures.spacing_help": "Distance between structures of the same kind. ×0.5 places them twice as close (about four times as many); ×2 twice as far apart. Strongholds move their rings instead.",
-	"bettersinglebiome.structures.spacing_all": "All structures"
+	"bettersinglebiome.structures.spacing_all": "All structures",
+	"bettersinglebiome.islands": "Floating islands",
+	"bettersinglebiome.islands.tooltip": "Lifts the terrain into islands floating over the void, with the chosen biomes' hills and rivers on top. No sea is generated and no structures start over the void. Island shapes are inspired by the Aetherial Islands data pack by Klinbee (MIT).",
+	"bettersinglebiome.islands.coverage": "Island coverage",
+	"bettersinglebiome.islands.size": "Island size",
+	"bettersinglebiome.islands.altitude": "Island altitude",
+	"bettersinglebiome.islands.thickness": "Underside depth"
 }
