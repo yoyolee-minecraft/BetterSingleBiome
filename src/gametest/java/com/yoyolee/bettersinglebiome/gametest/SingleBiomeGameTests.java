@@ -97,6 +97,8 @@ public class SingleBiomeGameTests {
 		builder.disabledSteps.add(GenerationStep.Decoration.LAKES);
 		builder.disabledFeatures.add(Identifier.withDefaultNamespace("patch_cactus"));
 		builder.forcedStructures.add(Identifier.withDefaultNamespace("village_plains"));
+		builder.blockReplacements.put(Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK);
+		builder.spawnBiomes.add(biome(helper, Biomes.PLAINS));
 		SingleBiomeConfig config = builder.build();
 		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
 
@@ -429,5 +431,86 @@ public class SingleBiomeGameTests {
 				key.identifier().getPath() + " terrain jumps: c=" + max[0] + " e=" + max[1] + " w=" + max[2] + " pv=" + max[3]);
 		}
 		helper.succeed();
+	}
+
+	@GameTest
+	public void blockReplacementsApply(final GameTestHelper helper) {
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+		builder.blockReplacements.put(Blocks.STONE, Blocks.ANDESITE);
+		builder.blockReplacements.put(Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK);
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		NoiseGeneratorSettings settings = generator.generatorSettings().value();
+		check(helper, settings.defaultBlock().is(Blocks.ANDESITE), "Default block was not replaced");
+		check(helper, settings.materialRule().value() instanceof com.yoyolee.bettersinglebiome.terrain.BlockReplacementRule,
+			"Surface rule is not wrapped");
+		NoiseColumn column = generator.getBaseColumn(0, 0, HEIGHT, randomState(helper, generator));
+		boolean anyAndesite = false;
+		for (int y = -60; y < 40; y++) {
+			check(helper, !column.getBlock(y).is(Blocks.STONE), "Stone left at y=" + y);
+			anyAndesite |= column.getBlock(y).is(Blocks.ANDESITE);
+		}
+		check(helper, anyAndesite, "No andesite in the terrain column");
+		helper.succeed();
+	}
+
+	/**
+	 * Runs biome and terrain generation (noise, surface rules, carvers) for one chunk, like the server
+	 * does. Generation reads structures through the level, which needs the server thread, so this must
+	 * not be joined on the server thread.
+	 */
+	private static java.util.concurrent.CompletableFuture<net.minecraft.world.level.chunk.ChunkAccess> generateChunk(
+		final GameTestHelper helper, final NoiseBasedChunkGenerator generator, final RandomState randomState, final int chunkX, final int chunkZ
+	) {
+		net.minecraft.server.level.ServerLevel level = helper.getLevel();
+		net.minecraft.world.level.chunk.ProtoChunk chunk = new net.minecraft.world.level.chunk.ProtoChunk(
+			new net.minecraft.world.level.ChunkPos(chunkX, chunkZ), net.minecraft.world.level.chunk.UpgradeData.EMPTY,
+			net.minecraft.world.level.LevelHeightAccessor.create(-64, 384), level.palettedContainerFactory(), null
+		);
+		net.minecraft.world.level.levelgen.blending.Blender blender = net.minecraft.world.level.levelgen.blending.Blender.empty();
+		return generator.createBiomes(randomState, blender, level.structureManager(), chunk).thenCompose(withBiomes -> {
+			chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
+			return generator.buildTerrain(withBiomes, blender, randomState, level.structureManager(),
+				new net.minecraft.world.level.biome.BiomeManager(withBiomes, 0L), null, generator.getBiomeSource().possibleBiomes());
+		});
+	}
+
+	@GameTest(maxTicks = 1200)
+	public void surfaceBlocksAreReplacedInRealChunks(final GameTestHelper helper) {
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+		builder.blockReplacements.put(Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK);
+		builder.blockReplacements.put(Blocks.DEEPSLATE, Blocks.BLACKSTONE);
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		RandomState randomState = randomState(helper, generator);
+		List<java.util.concurrent.CompletableFuture<net.minecraft.world.level.chunk.ChunkAccess>> chunks = List.of(
+			generateChunk(helper, generator, randomState, 0, 0),
+			generateChunk(helper, generator, randomState, 7, 5),
+			generateChunk(helper, generator, randomState, -9, 14)
+		);
+		helper.succeedWhen(() -> {
+			check(helper, chunks.stream().allMatch(java.util.concurrent.CompletableFuture::isDone), "Chunks still generating");
+			for (java.util.concurrent.CompletableFuture<net.minecraft.world.level.chunk.ChunkAccess> future : chunks) {
+				if (future.isCompletedExceptionally()) {
+					check(helper, false, "Chunk generation failed: " + future.exceptionNow());
+				}
+			}
+			int grass = 0, snow = 0, deepslate = 0, blackstone = 0;
+			net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+			for (java.util.concurrent.CompletableFuture<net.minecraft.world.level.chunk.ChunkAccess> future : chunks) {
+				net.minecraft.world.level.chunk.ChunkAccess chunk = future.join();
+				for (int x = 0; x < 16; x++) {
+					for (int z = 0; z < 16; z++) {
+						for (int y = -63; y < 200; y++) {
+							BlockState state = chunk.getBlockState(pos.set(chunk.getPos().getBlockX(x), y, chunk.getPos().getBlockZ(z)));
+							if (state.is(Blocks.GRASS_BLOCK)) grass++;
+							if (state.is(Blocks.SNOW_BLOCK)) snow++;
+							if (state.is(Blocks.DEEPSLATE)) deepslate++;
+							if (state.is(Blocks.BLACKSTONE)) blackstone++;
+						}
+					}
+				}
+			}
+			check(helper, grass == 0 && snow > 100, "Surface not replaced: grass=" + grass + " snow=" + snow);
+			check(helper, deepslate == 0 && blackstone > 1000, "Deepslate not replaced: deepslate=" + deepslate + " blackstone=" + blackstone);
+		});
 	}
 }

@@ -10,17 +10,20 @@ import java.util.Collection;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderSet;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.GenerationStep;
@@ -52,7 +55,9 @@ public record SingleBiomeConfig(
 	Set<Identifier> disabledFeatures,
 	List<AddedFeature> addedFeatures,
 	Set<Identifier> disabledStructures,
-	Set<Identifier> forcedStructures
+	Set<Identifier> forcedStructures,
+	Map<Block, Block> blockReplacements,
+	List<Holder<Biome>> spawnBiomes
 ) {
 	/** The vanilla cave biomes that can be kept underground. */
 	public static final List<ResourceKey<Biome>> VANILLA_CAVE_BIOMES = List.of(Biomes.LUSH_CAVES, Biomes.DRIPSTONE_CAVES, Biomes.DEEP_DARK);
@@ -108,17 +113,28 @@ public record SingleBiomeConfig(
 		).apply(i, Content::new));
 	}
 
+	/** Third part: blocks and mobs. */
+	private record Extras(Map<Block, Block> blockReplacements, List<Holder<Biome>> spawnBiomes) {
+		static final MapCodec<Extras> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
+			Codec.unboundedMap(BuiltInRegistries.BLOCK.byNameCodec(), BuiltInRegistries.BLOCK.byNameCodec())
+				.optionalFieldOf("block_replacements", Map.of()).forGetter(Extras::blockReplacements),
+			Biome.CODEC.listOf().optionalFieldOf("spawn_biomes", List.of()).forGetter(Extras::spawnBiomes)
+		).apply(i, Extras::new));
+	}
+
 	public static final MapCodec<SingleBiomeConfig> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
 		Shape.CODEC.forGetter(c -> new Shape(
 			c.biomes, c.settings, c.terrain, c.terrainBiome, c.customTerrain, c.riversAndCoasts, c.seaLevel, c.fluid, c.aquifers
 		)),
 		Content.CODEC.forGetter(c -> new Content(
 			c.noiseCaves, c.carvers, c.caveBiomes, c.disabledSteps, c.disabledFeatures, c.addedFeatures, c.disabledStructures, c.forcedStructures
-		))
-	).apply(i, (shape, content) -> new SingleBiomeConfig(
+		)),
+		Extras.CODEC.forGetter(c -> new Extras(c.blockReplacements, c.spawnBiomes))
+	).apply(i, (shape, content, extras) -> new SingleBiomeConfig(
 		shape.biomes, shape.settings, shape.terrain, shape.terrainBiome, shape.customTerrain, shape.riversAndCoasts, shape.seaLevel,
 		shape.fluid, shape.aquifers, content.noiseCaves, content.carvers, content.caveBiomes, content.disabledSteps,
-		content.disabledFeatures, content.addedFeatures, content.disabledStructures, content.forcedStructures
+		content.disabledFeatures, content.addedFeatures, content.disabledStructures, content.forcedStructures,
+		extras.blockReplacements, extras.spawnBiomes
 	)));
 
 	public SingleBiomeConfig {
@@ -132,6 +148,8 @@ public record SingleBiomeConfig(
 		addedFeatures = List.copyOf(new LinkedHashSet<>(addedFeatures));
 		disabledStructures = Set.copyOf(disabledStructures);
 		forcedStructures = Set.copyOf(forcedStructures);
+		blockReplacements = Map.copyOf(blockReplacements);
+		spawnBiomes = List.copyOf(new LinkedHashSet<>(spawnBiomes));
 	}
 
 	/** Defaults for a new world: the given biome, with the vanilla cave biomes kept underground. */
@@ -145,7 +163,7 @@ public record SingleBiomeConfig(
 			.toList();
 		return new SingleBiomeConfig(
 			List.of(biome), settings, TerrainMode.BIOME, Optional.empty(), Optional.empty(), false, Optional.empty(), FluidMode.DEFAULT,
-			true, true, true, caves, Set.of(), Set.of(), List.of(), Set.of(), Set.of()
+			true, true, true, caves, Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of()
 		);
 	}
 
@@ -286,6 +304,8 @@ public record SingleBiomeConfig(
 		public final List<AddedFeature> addedFeatures;
 		public final Set<Identifier> disabledStructures;
 		public final Set<Identifier> forcedStructures;
+		public final Map<Block, Block> blockReplacements;
+		public final List<Holder<Biome>> spawnBiomes;
 
 		private Builder(final SingleBiomeConfig config) {
 			this.biomes = new java.util.ArrayList<>(config.biomes);
@@ -307,6 +327,8 @@ public record SingleBiomeConfig(
 			this.addedFeatures = new java.util.ArrayList<>(config.addedFeatures);
 			this.disabledStructures = new LinkedHashSet<>(config.disabledStructures);
 			this.forcedStructures = new LinkedHashSet<>(config.forcedStructures);
+			this.blockReplacements = new java.util.LinkedHashMap<>(config.blockReplacements);
+			this.spawnBiomes = new java.util.ArrayList<>(config.spawnBiomes);
 		}
 
 		/** The first (main) surface biome. */
@@ -318,7 +340,8 @@ public record SingleBiomeConfig(
 			return new SingleBiomeConfig(
 				this.biomes, this.settings, this.terrain, this.terrainBiome, this.customTerrain, this.riversAndCoasts, this.seaLevel, this.fluid,
 				this.aquifers, this.noiseCaves, this.carvers, this.caveBiomes,
-				this.disabledSteps, this.disabledFeatures, this.addedFeatures, this.disabledStructures, this.forcedStructures
+				this.disabledSteps, this.disabledFeatures, this.addedFeatures, this.disabledStructures, this.forcedStructures,
+				this.blockReplacements, this.spawnBiomes
 			);
 		}
 	}

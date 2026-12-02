@@ -12,7 +12,10 @@ import java.util.Set;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Aquifer;
+import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.NoiseRouterData;
@@ -95,12 +98,19 @@ public final class TerrainTransformer {
 				.toList()
 		);
 
+		Map<Block, Block> blocks = config.blockReplacements();
+		BlockState defaultBlock = blocks.containsKey(base.defaultBlock().getBlock())
+			? blocks.get(base.defaultBlock().getBlock()).defaultBlockState()
+			: base.defaultBlock();
+		Holder<MaterialRule> materialRule = blocks.isEmpty()
+			? base.materialRule()
+			: Holder.direct(new BlockReplacementRule(new MaterialRule.HolderHolder(base.materialRule()), blocks));
 		return new NoiseGeneratorSettings(
 			base.noiseSettings(),
-			base.defaultBlock(),
+			defaultBlock,
 			config.fluid().apply(base.defaultFluid()),
 			newRouter,
-			base.materialRule(),
+			materialRule,
 			spawnTarget,
 			config.seaLevel().orElse(base.seaLevel()),
 			base.disableMobGeneration(),

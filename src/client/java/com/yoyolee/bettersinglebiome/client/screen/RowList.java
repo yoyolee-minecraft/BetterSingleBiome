@@ -34,55 +34,72 @@ public class RowList extends ContainerObjectSelectionList<RowList.Row> {
 	}
 
 	public static Row header(final Font font, final Component label) {
-		return new Row(font, label, null, true);
+		return new Row(font, label, List.of(), true);
 	}
 
 	public static Row row(final Font font, final Component label, final @Nullable AbstractWidget widget) {
-		return new Row(font, label, widget, false);
+		return new Row(font, label, widget == null ? List.of() : List.of(widget), false);
+	}
+
+	/** A row with several widgets, laid out from the right edge in the given order (last one rightmost). */
+	public static Row row(final Font font, final Component label, final AbstractWidget... widgets) {
+		return new Row(font, label, List.of(widgets), false);
 	}
 
 	public static class Row extends ContainerObjectSelectionList.Entry<Row> {
 		private final Font font;
 		private final Component label;
-		private final @Nullable AbstractWidget widget;
+		private final List<AbstractWidget> widgets;
 		private final boolean header;
 
-		private Row(final Font font, final Component label, final @Nullable AbstractWidget widget, final boolean header) {
+		private Row(final Font font, final Component label, final List<AbstractWidget> widgets, final boolean header) {
 			this.font = font;
 			this.label = label;
-			this.widget = widget;
+			this.widgets = widgets;
 			this.header = header;
-			if (widget != null && widget.getWidth() > WIDGET_WIDTH) {
-				widget.setWidth(WIDGET_WIDTH);
+			if (widgets.size() == 1 && widgets.getFirst().getWidth() > WIDGET_WIDTH) {
+				widgets.getFirst().setWidth(WIDGET_WIDTH);
 			}
+		}
+
+		private int widgetsWidth() {
+			int width = 0;
+			for (AbstractWidget widget : this.widgets) {
+				width += widget.getWidth() + 4;
+			}
+			return width;
 		}
 
 		@Override
 		public void extractContent(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final boolean hovered, final float a) {
 			int textY = this.getContentY() + (20 - this.font.lineHeight) / 2;
-			int labelWidth = this.getContentWidth() - (this.widget != null ? this.widget.getWidth() + 8 : 0);
+			int labelWidth = this.getContentWidth() - this.widgetsWidth() - 4;
 			List<FormattedCharSequence> lines = this.font.split(this.label, Math.max(20, labelWidth));
 			if (!lines.isEmpty()) {
 				FormattedCharSequence line = lines.getFirst();
-				int x = this.header && this.widget == null
+				int x = this.header && this.widgets.isEmpty()
 					? this.getContentXMiddle() - this.font.width(line) / 2
 					: this.getContentX();
 				graphics.text(this.font, line, x, textY, this.header ? 0xFFFFFF55 : 0xFFFFFFFF);
 			}
-			if (this.widget != null) {
-				this.widget.setPosition(this.getContentRight() - this.widget.getWidth(), this.getContentY());
-				this.widget.extractRenderState(graphics, mouseX, mouseY, a);
+			int x = this.getContentRight();
+			for (int i = this.widgets.size() - 1; i >= 0; i--) {
+				AbstractWidget widget = this.widgets.get(i);
+				x -= widget.getWidth();
+				widget.setPosition(x, this.getContentY());
+				widget.extractRenderState(graphics, mouseX, mouseY, a);
+				x -= 4;
 			}
 		}
 
 		@Override
 		public List<? extends GuiEventListener> children() {
-			return this.widget == null ? List.of() : List.of(this.widget);
+			return this.widgets;
 		}
 
 		@Override
 		public List<? extends NarratableEntry> narratables() {
-			return this.widget == null ? List.of() : List.of(this.widget);
+			return this.widgets;
 		}
 	}
 }

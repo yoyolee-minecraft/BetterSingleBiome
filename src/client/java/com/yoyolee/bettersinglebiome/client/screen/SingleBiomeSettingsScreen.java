@@ -1,5 +1,6 @@
 package com.yoyolee.bettersinglebiome.client.screen;
 
+import com.yoyolee.bettersinglebiome.terrain.ClimateBox;
 import com.yoyolee.bettersinglebiome.terrain.ClimateRegion;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
@@ -34,7 +35,9 @@ import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 public class SingleBiomeSettingsScreen extends Screen {
 	private final CreateWorldScreen parent;
 	private final WorldCreationContext context;
-	private final SingleBiomeConfig.Builder config;
+	private SingleBiomeConfig.Builder config;
+	private Component status = Component.empty();
+	private String presetName = "";
 	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this);
 	private RowList list;
 
@@ -109,15 +112,18 @@ public class SingleBiomeSettingsScreen extends Screen {
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.terrain")));
 		TerrainChoice choice = TerrainChoice.of(this.config);
-		List<TerrainChoice> choices = new ArrayList<>(List.of(TerrainChoice.SAME_BIOME, TerrainChoice.OTHER_BIOME, TerrainChoice.VANILLA));
-		if (this.config.customTerrain.isPresent()) {
-			choices.add(TerrainChoice.CUSTOM);
-		}
+		List<TerrainChoice> choices = List.of(TerrainChoice.SAME_BIOME, TerrainChoice.OTHER_BIOME, TerrainChoice.VANILLA, TerrainChoice.CUSTOM);
 		CycleButton<TerrainChoice> terrainButton = CycleButton.builder(TerrainChoice::label, choice)
 			.withValues(choices)
 			.displayOnlyValue()
 			.create(0, 0, RowList.WIDGET_WIDTH, 20, Component.translatable("bettersinglebiome.terrain"), (button, value) -> {
 				value.apply(this.config);
+				if (value == TerrainChoice.CUSTOM && this.config.customTerrain.isEmpty()) {
+					// Start from the current biomes' ranges so the sliders begin somewhere sensible.
+					ClimateBox start = ClimateRegion.forBiomes(this.config.build().terrainBiomes()).map(ClimateRegion::bounds)
+						.orElse(new ClimateBox(-1.0F, 1.0F, -1.0F, 1.0F, -1.0F, 1.0F));
+					this.config.customTerrain = Optional.of(start);
+				}
 				this.rebuildRows();
 			});
 		boolean hasClimateData = this.config.terrain != SingleBiomeConfig.TerrainMode.BIOME
@@ -133,6 +139,10 @@ public class SingleBiomeSettingsScreen extends Screen {
 		).build();
 		terrainBiomeButton.active = choice == TerrainChoice.OTHER_BIOME;
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.terrain_biome"), terrainBiomeButton));
+
+		if (choice == TerrainChoice.CUSTOM) {
+			this.addCustomTerrainRows(rows);
+		}
 
 		CycleButton<Boolean> riversButton = this.toggle(this.config.riversAndCoasts, value -> this.config.riversAndCoasts = value);
 		riversButton.active = this.config.terrain == SingleBiomeConfig.TerrainMode.BIOME;
@@ -192,8 +202,116 @@ public class SingleBiomeSettingsScreen extends Screen {
 			))
 		).build()));
 
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.blocks"), Button.builder(
+			Component.translatable("bettersinglebiome.blocks.button", this.config.blockReplacements.size()),
+			button -> this.minecraft.gui.setScreen(new BlockReplacementScreen(this, this.config))
+		).build()));
+
+		this.addShareRows(rows);
 		this.list.setRows(rows);
 		this.list.setScrollAmount(scroll);
+	}
+
+	private void addCustomTerrainRows(final List<RowList.Row> rows) {
+		String[] names = {"continentalness", "erosion", "weirdness"};
+		float[] lower = {-1.2F, -1.0F, -1.0F};
+		for (int axis = 0; axis < 3; axis++) {
+			final int a = axis;
+			ClimateBox box = this.config.customTerrain.orElseThrow();
+			float boxMin = a == 0 ? box.minC() : a == 1 ? box.minE() : box.minW();
+			float boxMax = a == 0 ? box.maxC() : a == 1 ? box.maxE() : box.maxW();
+			RangeSlider minSlider = new RangeSlider(68, Component.translatable("bettersinglebiome.custom.min"), lower[a], 1.0F, boxMin,
+				() -> lower[a], () -> this.customValue(a, true), value -> this.setCustom(a, false, (float) value));
+			RangeSlider maxSlider = new RangeSlider(68, Component.translatable("bettersinglebiome.custom.max"), lower[a], 1.0F, boxMax,
+				() -> this.customValue(a, false), () -> 1.0, value -> this.setCustom(a, true, (float) value));
+			minSlider.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.custom." + names[a] + ".tooltip")));
+			maxSlider.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.custom." + names[a] + ".tooltip")));
+			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.custom." + names[a]), minSlider, maxSlider));
+		}
+	}
+
+	/** The other end of an axis: for a minimum slider its maximum, and the other way round. */
+	private double customValue(final int axis, final boolean max) {
+		ClimateBox box = this.config.customTerrain.orElseThrow();
+		return switch (axis) {
+			case 0 -> max ? box.maxC() : box.minC();
+			case 1 -> max ? box.maxE() : box.minE();
+			default -> max ? box.maxW() : box.minW();
+		};
+	}
+
+	private void setCustom(final int axis, final boolean max, final float value) {
+		ClimateBox b = this.config.customTerrain.orElseThrow();
+		this.config.customTerrain = Optional.of(switch (axis) {
+			case 0 -> max ? new ClimateBox(b.minC(), value, b.minE(), b.maxE(), b.minW(), b.maxW()) : new ClimateBox(value, b.maxC(), b.minE(), b.maxE(), b.minW(), b.maxW());
+			case 1 -> max ? new ClimateBox(b.minC(), b.maxC(), b.minE(), value, b.minW(), b.maxW()) : new ClimateBox(b.minC(), b.maxC(), value, b.maxE(), b.minW(), b.maxW());
+			default -> max ? new ClimateBox(b.minC(), b.maxC(), b.minE(), b.maxE(), b.minW(), value) : new ClimateBox(b.minC(), b.maxC(), b.minE(), b.maxE(), value, b.maxW());
+		});
+	}
+
+	private void addShareRows(final List<RowList.Row> rows) {
+		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.share")));
+		if (!this.status.getString().isEmpty()) {
+			rows.add(RowList.header(this.font, this.status));
+		}
+		Button copy = Button.builder(Component.translatable("bettersinglebiome.share.copy"), button -> {
+			this.minecraft.keyboardHandler.setClipboard(this.exportJson());
+			this.setStatus(Component.translatable("bettersinglebiome.share.copied").withStyle(ChatFormatting.GREEN));
+		}).width(68).build();
+		Button paste = Button.builder(Component.translatable("bettersinglebiome.share.paste"), button ->
+			this.importJson(this.minecraft.keyboardHandler.getClipboard())
+		).width(68).build();
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.share.clipboard"), copy, paste));
+
+		EditBox name = new EditBox(this.font, 90, 20, Component.translatable("bettersinglebiome.presets.name"));
+		name.setMaxLength(64);
+		name.setHint(Component.translatable("bettersinglebiome.presets.name").withStyle(EditBox.SEARCH_HINT_STYLE));
+		name.setValue(this.presetName);
+		Button save = Button.builder(Component.translatable("bettersinglebiome.presets.save"), button -> {
+			try {
+				java.nio.file.Files.createDirectories(PresetListScreen.directory());
+				java.nio.file.Files.writeString(PresetListScreen.file(this.presetName), this.exportJson());
+				this.setStatus(Component.translatable("bettersinglebiome.presets.saved", this.presetName.trim()).withStyle(ChatFormatting.GREEN));
+			} catch (java.io.IOException e) {
+				this.setStatus(Component.literal(e.getMessage()).withStyle(ChatFormatting.RED));
+			}
+		}).width(46).build();
+		save.active = !this.presetName.isBlank();
+		name.setResponder(text -> {
+			this.presetName = text;
+			save.active = !text.isBlank();
+		});
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.presets.save_label"), name, save));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.presets.load_label"), Button.builder(
+			Component.translatable("bettersinglebiome.presets.open"),
+			button -> this.minecraft.gui.setScreen(new PresetListScreen(this, this::importJson))
+		).build()));
+	}
+
+	private void setStatus(final Component status) {
+		this.status = status;
+		this.rebuildRows();
+	}
+
+	private String exportJson() {
+		com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops =
+			this.context.worldgenLoadContext().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+		com.google.gson.JsonElement json = SingleBiomeConfig.CODEC.codec().encodeStart(ops, this.config.build()).getOrThrow();
+		return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json);
+	}
+
+	private void importJson(final String text) {
+		try {
+			com.google.gson.JsonElement json = com.google.gson.JsonParser.parseString(text);
+			com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops =
+				this.context.worldgenLoadContext().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+			SingleBiomeConfig imported = SingleBiomeConfig.CODEC.codec().parse(ops, json).getOrThrow();
+			this.config = imported.toBuilder();
+			this.setStatus(Component.translatable("bettersinglebiome.share.imported").withStyle(ChatFormatting.GREEN));
+		} catch (RuntimeException e) {
+			String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+			this.setStatus(Component.translatable("bettersinglebiome.share.import_failed", reason).withStyle(ChatFormatting.RED));
+		}
 	}
 
 	private Component terrainLabel(final boolean hasClimateData) {

@@ -1,5 +1,6 @@
 package com.yoyolee.bettersinglebiome;
 
+import com.yoyolee.bettersinglebiome.terrain.BlockReplacementRule;
 import com.yoyolee.bettersinglebiome.terrain.ClimateProjectionFunction;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeSource;
@@ -24,5 +25,6 @@ public class BetterSingleBiome implements ModInitializer {
 		Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("single_biome"), SingleBiomeGenerator.CODEC);
 		Registry.register(BuiltInRegistries.BIOME_SOURCE, id("single_biome"), SingleBiomeSource.CODEC);
 		Registry.register(BuiltInRegistries.DENSITY_FUNCTION_TYPE, id("climate_projection"), ClimateProjectionFunction.CODEC);
+		Registry.register(BuiltInRegistries.MATERIAL_RULE_TYPE, id("block_replacement"), BlockReplacementRule.CODEC);
 	}
 }
