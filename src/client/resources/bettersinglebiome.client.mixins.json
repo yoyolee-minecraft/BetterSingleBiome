@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "com.yoyolee.bettersinglebiome.client.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"WorldCreationUiStateMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

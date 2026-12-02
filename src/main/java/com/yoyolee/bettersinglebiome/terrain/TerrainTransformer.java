@@ -1,0 +1,209 @@
+package com.yoyolee.bettersinglebiome.terrain;
+
+import com.mojang.logging.LogUtils;
+import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import net.minecraft.core.Holder;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.levelgen.Aquifer;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.world.level.levelgen.NoiseRouterData;
+import net.minecraft.world.level.levelgen.OverworldFunctionSet;
+import net.minecraft.world.level.levelgen.SpawnTargetPoint;
+import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
+import net.minecraft.world.level.levelgen.densityfunction.DensityFunctions;
+import net.minecraft.world.level.levelgen.densityfunction.DfRewriteRule;
+import net.minecraft.world.level.levelgen.densityfunction.op.RangeChoiceFunction;
+import org.slf4j.Logger;
+
+/**
+ * Builds the noise generator settings a Better Single Biome world actually generates with.
+ *
+ * <p>Vanilla overworld density functions reference continentalness, erosion and ridges by registry key.
+ * Rewriting those references (and only those) reshapes every terrain spline, the surface level estimate,
+ * aquifers and spawn search consistently, without copying any vanilla terrain math.
+ */
+public final class TerrainTransformer {
+	private static final Logger LOGGER = LogUtils.getLogger();
+	private static final float SURFACE_DENSITY_THRESHOLD = 1.5625F;
+	/** Value vanilla itself uses for "no noodle cave here". */
+	private static final float NO_CAVE = 64.0F;
+
+	private static final List<OverworldFunctionSet<ResourceKey<DensityFunction>>> FUNCTION_SETS = List.of(
+		NoiseRouterData.OVERWORLD_FUNCTIONS, NoiseRouterData.LARGE_OVERWORLD_FUNCTIONS, NoiseRouterData.AMPLIFIED_OVERWORLD_FUNCTIONS
+	);
+
+	private TerrainTransformer() {
+	}
+
+	public static NoiseGeneratorSettings transform(final NoiseGeneratorSettings base, final SingleBiomeConfig config) {
+		Map<ResourceKey<DensityFunction>, DensityFunction> replacements = new HashMap<>();
+		resolveRegion(config).ifPresent(region -> addTerrainReplacements(base.noiseRouter(), region, replacements));
+		if (!config.noiseCaves()) {
+			replacements.put(NoiseRouterData.NOODLE, DensityFunctions.constant(NO_CAVE));
+		}
+
+		Rewriter rewriter = new Rewriter(replacements, !config.noiseCaves());
+		NoiseRouter router = base.noiseRouter();
+		NoiseRouter newRouter = new NoiseRouter(
+			rewriter.rewrite(router.temperature()),
+			rewriter.rewrite(router.vegetation()),
+			rewriter.rewrite(router.continents()),
+			rewriter.rewrite(router.erosion()),
+			rewriter.rewrite(router.depth()),
+			rewriter.rewrite(router.ridges()),
+			rewriter.rewrite(router.chunkSurfaceLevel()),
+			rewriter.rewrite(router.finalDensity())
+		);
+
+		Optional<Aquifer.Config> aquifers = config.aquifers()
+			? base.aquifers().map(aquifer -> new Aquifer.Config(
+				rewriter.rewrite(aquifer.barrierNoise()),
+				rewriter.rewrite(aquifer.fluidLevelFloodednessNoise()),
+				rewriter.rewrite(aquifer.fluidLevelSpreadNoise()),
+				rewriter.rewrite(aquifer.lavaNoise()),
+				rewriter.rewrite(aquifer.exclusion()),
+				rewriter.rewrite(aquifer.surfaceLevel())
+			))
+			: Optional.empty();
+
+		List<SpawnTargetPoint> spawnTarget = base.spawnTarget().stream().map(point -> {
+			Map<Holder<DensityFunction>, Climate.Parameter> parameters = new LinkedHashMap<>();
+			point.parameters().forEach((function, parameter) -> {
+				DensityFunction original = new DensityFunctions.HolderHolder(function);
+				DensityFunction rewritten = rewriter.rewrite(original);
+				parameters.put(rewritten == original ? function : Holder.direct(rewritten), parameter);
+			});
+			return new SpawnTargetPoint(parameters);
+		}).toList();
+
+		NoiseGeneratorSettings.DebugFunctions debug = new NoiseGeneratorSettings.DebugFunctions(
+			base.debugFunctions().functions().stream()
+				.map(entry -> new NoiseGeneratorSettings.DebugFunctionEntry(entry.label(), rewriter.rewrite(entry.function())))
+				.toList()
+		);
+
+		return new NoiseGeneratorSettings(
+			base.noiseSettings(),
+			base.defaultBlock(),
+			config.fluid().apply(base.defaultFluid()),
+			newRouter,
+			base.materialRule(),
+			spawnTarget,
+			config.seaLevel().orElse(base.seaLevel()),
+			base.disableMobGeneration(),
+			aquifers,
+			base.useLegacyRandomSource(),
+			debug
+		);
+	}
+
+	public static Optional<ClimateRegion> resolveRegion(final SingleBiomeConfig config) {
+		return switch (config.terrain()) {
+			case VANILLA -> Optional.empty();
+			case CUSTOM -> config.customTerrain().map(box -> new ClimateRegion(List.of(box)));
+			case BIOME -> {
+				Optional<ClimateRegion> region = config.effectiveTerrainBiome().flatMap(ClimateRegion::forBiome);
+				if (region.isEmpty()) {
+					LOGGER.info("Biome {} has no overworld climate data, using vanilla terrain", config.effectiveTerrainBiome().orElse(null));
+				}
+				yield config.riversAndCoasts() ? region : region.map(ClimateRegion::withoutWaterTerrain);
+			}
+		};
+	}
+
+	private static void addTerrainReplacements(
+		final NoiseRouter router, final ClimateRegion region, final Map<ResourceKey<DensityFunction>, DensityFunction> replacements
+	) {
+		Optional<ResourceKey<DensityFunction>> continentsKey = referencedKey(router.continents());
+		Optional<ResourceKey<DensityFunction>> erosionKey = referencedKey(router.erosion());
+		Optional<ResourceKey<DensityFunction>> ridgesKey = referencedKey(router.ridges());
+		if (continentsKey.isEmpty() || erosionKey.isEmpty() || ridgesKey.isEmpty()) {
+			LOGGER.warn("Noise settings do not use named continentalness/erosion/ridges functions, terrain shaping is skipped");
+			return;
+		}
+		DensityFunction c = router.continents();
+		DensityFunction e = router.erosion();
+		DensityFunction w = router.ridges();
+		for (ClimateAxis axis : ClimateAxis.values()) {
+			ResourceKey<DensityFunction> key = switch (axis) {
+				case CONTINENTALNESS -> continentsKey.get();
+				case EROSION -> erosionKey.get();
+				case WEIRDNESS -> ridgesKey.get();
+			};
+			replacements.put(key, DensityFunctions.cache(new ClimateProjectionFunction(c, e, w, region, axis)));
+		}
+	}
+
+	private static Optional<ResourceKey<DensityFunction>> referencedKey(final DensityFunction function) {
+		return function instanceof DensityFunctions.HolderHolder(Holder<DensityFunction> holder) ? holder.unwrapKey() : Optional.empty();
+	}
+
+	private static boolean isSlopedCheese(final DensityFunction function) {
+		Optional<ResourceKey<DensityFunction>> key = referencedKey(function);
+		if (key.isEmpty()) {
+			return false;
+		}
+		for (OverworldFunctionSet<ResourceKey<DensityFunction>> set : FUNCTION_SETS) {
+			if (set.slopedCheese().equals(key.get())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Replaces references by key. Replacement functions are returned as-is, so the original reference
+	 * inside them is kept and the rewrite never loops.
+	 */
+	private static final class Rewriter implements DfRewriteRule {
+		private final Map<ResourceKey<DensityFunction>, DensityFunction> replacements;
+		private final Set<ResourceKey<DensityFunction>> keys;
+		private final boolean removeCaves;
+		private final Map<DensityFunction, DensityFunction> memo = new IdentityHashMap<>();
+
+		private Rewriter(final Map<ResourceKey<DensityFunction>, DensityFunction> replacements, final boolean removeCaves) {
+			this.replacements = replacements;
+			this.keys = replacements.keySet();
+			this.removeCaves = removeCaves;
+		}
+
+		@Override
+		public DensityFunction rewrite(final DensityFunction function) {
+			if (this.keys.isEmpty() && !this.removeCaves) {
+				return function;
+			}
+			DensityFunction cached = this.memo.get(function);
+			if (cached != null) {
+				return cached;
+			}
+			DensityFunction result = this.rewriteUncached(function);
+			this.memo.put(function, result);
+			return result;
+		}
+
+		private DensityFunction rewriteUncached(final DensityFunction function) {
+			Optional<ResourceKey<DensityFunction>> key = referencedKey(function);
+			if (key.isPresent() && this.keys.contains(key.get())) {
+				return this.replacements.get(key.get());
+			}
+			// Vanilla: rangeChoice(slopedCheese, -inf, 1.5625, min(slopedCheese, entrances), underground caves).
+			// Without noise caves the solid terrain is just the sloped cheese itself.
+			if (this.removeCaves
+				&& function instanceof RangeChoiceFunction choice
+				&& choice.maxExclusive() == SURFACE_DENSITY_THRESHOLD
+				&& isSlopedCheese(choice.input())) {
+				return this.rewrite(choice.input());
+			}
+			return function.rewriteChildren(this);
+		}
+	}
+}

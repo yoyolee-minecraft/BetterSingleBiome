@@ -1,0 +1,16 @@
+{
+	"schemaVersion": 1,
+	"id": "bettersinglebiome-clientgametest",
+	"version": "1.0.0",
+	"name": "Better Single Biome Client Game Tests",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": [
+			"com.yoyolee.bettersinglebiome.clientgametest.SingleBiomeClientGameTest"
+		]
+	},
+	"depends": {
+		"bettersinglebiome": "*",
+		"fabric-client-gametest-api-v1": "*"
+	}
+}

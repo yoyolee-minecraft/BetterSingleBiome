@@ -1,0 +1,36 @@
+{
+	"schemaVersion": 1,
+	"id": "bettersinglebiome",
+	"version": "${version}",
+	"name": "Better Single Biome",
+	"description": "A customizable single-biome world type whose terrain matches the chosen biome, with control over water, caves, features and structures.",
+	"authors": [
+		"yoyolee"
+	],
+	"contact": {
+		"sources": "https://github.com/yoyolee-minecraft/BetterSingleBiome"
+	},
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.yoyolee.bettersinglebiome.BetterSingleBiome"
+		],
+		"client": [
+			"com.yoyolee.bettersinglebiome.client.BetterSingleBiomeClient"
+		]
+	},
+	"mixins": [
+		"bettersinglebiome.mixins.json",
+		{
+			"config": "bettersinglebiome.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"accessWidener": "bettersinglebiome.classtweaker",
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
