@@ -62,6 +62,12 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 0.1.x 建立的世界沒有洞穴生態域，載入後會維持原樣，不會突然出現新的生態域。
 
+### 地獄與終界
+
+設定畫面的「其他維度」可以替地獄選一個或多個生態域（例如緋紅森林＋詭異森林），替終界選一個生態域。這兩個維度會保留自己的地形，所以不會出現原版「選地獄生態域卻長出主世界地形」的問題（[MC-258176](https://bugs-legacy.mojang.com/browse/MC-258176)）。多個地獄生態域會照原版的地獄氣候表分布。
+
+主世界本身選地獄或終界生態域時，地形仍是主世界地形。地獄的地形只設計在 y 0 到 128 之間，直接放進主世界會在 y 0 以下留下虛空，所以這個模組不會自動替換。
+
 ### 水域
 
 - **海洋流體**：預設、水、熔岩、無（空氣）。
@@ -75,9 +81,20 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 ### 生成內容
 
+- **方塊替換**：替換地形與地表生成的方塊，例如把草地換成雪塊（讓冰刺、浮冰地塊這類只能長在雪塊上的地物也能生成）、把深板岩換成黑石。樹木、礦物等地物放置的方塊不受影響。
+- **借用生物生成**：讓其他生態域的生物也自然生成，例如讓蘑菇島出現殭屍，或讓沙漠出現牛和豬。
 - **借用其他生態域的地物**：例如替沙漠加入平原的樹（`trees_plains`），或從尖峭山峰加入綠寶石礦（`ore_emerald`）。加入的地物會在這個世界的所有生態域生成。
 - **地物**：可以整個生成階段關閉（例如所有植被、所有礦物），也可以逐一關閉單一地物（例如只關掉 `ore_coal_upper`）。
 - **結構**：會在此生態域生成的結構可以逐一關閉；其他結構可以「強制生成」，例如在平原生成沙漠神殿。被停用的結構不會出現在 `/locate` 與終界之眼的指向中，強制生成的結構則可以用 `/locate` 找到。部分結構會自己再檢查地形或周圍生態域（例如海底神殿），強制生成也可能不會出現。
+
+### 自訂地形數值
+
+「地形樣式」選「自訂」後，可以用滑桿直接設定大陸性、侵蝕度、奇異度的範圍。第一次切換時會以目前生態域的範圍為起點。
+
+### 預覽與分享
+
+- **地形預覽**：設定畫面右側會顯示約 3000 格範圍的俯視圖，每次改設定都會在背景重新計算（約 2 到 3 秒）。高度和水域用的是實際的地形計算，所以和生成結果一致；視窗太窄時會改成一個按鈕。
+- **分享**：可以把設定複製成一段 JSON 文字、從剪貼簿匯入，或存成預設組合（存放在 `config/bettersinglebiome/presets/`）。
 
 ## 使用方式
 
@@ -125,7 +142,9 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
     {"step": "underground_ores", "feature": "minecraft:ore_emerald"}
   ],
   "disabled_structures": ["minecraft:village_desert"],
-  "forced_structures": ["minecraft:pillager_outpost"]
+  "forced_structures": ["minecraft:pillager_outpost"],
+  "block_replacements": {"minecraft:grass_block": "minecraft:snow_block"},
+  "spawn_biomes": ["minecraft:plains"]
 }
 ```
 
@@ -134,6 +153,8 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
 | `biomes` | 一個或多個地表生態域。只有一個時也可以寫成 `"biome": "minecraft:desert"` |
 | `cave_biomes` | 保留在地底的洞穴生態域，空清單代表不保留 |
 | `added_features` | 從其他生態域借來的地物與它的生成階段 |
+| `block_replacements` | 地形與地表方塊替換表（原方塊 → 新方塊） |
+| `spawn_biomes` | 借用這些生態域的自然生物生成 |
 | `terrain` | `biome`（符合生態域，預設）、`vanilla`（原版）、`custom`（使用 `custom_terrain`） |
 | `terrain_biome` | 地形要模仿的生態域，省略時就是所有選中生態域的聯集 |
 | `custom_terrain` | 自訂三個氣候維度的範圍，只在 `terrain` 為 `custom` 時使用 |

@@ -120,5 +120,9 @@
 	"bettersinglebiome.preview.title": "Preview",
 	"bettersinglebiome.preview.open": "Show...",
 	"bettersinglebiome.preview.computing": "Computing preview...",
-	"bettersinglebiome.preview.caption": "Preview, %s blocks across (approximate)"
+	"bettersinglebiome.preview.caption": "Preview, %s blocks across (approximate)",
+	"bettersinglebiome.spawns": "Mob spawns from",
+	"bettersinglebiome.spawns.none": "This biome only",
+	"bettersinglebiome.spawns.title": "Borrow Mob Spawns",
+	"bettersinglebiome.spawns.tooltip": "Mobs of the chosen biomes also spawn naturally in this world, for example zombies and spiders in a mushroom fields world, or cows and pigs in a desert. Mobs still need their usual conditions, such as light level and ground block."
 }

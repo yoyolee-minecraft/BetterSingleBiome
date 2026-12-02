@@ -261,6 +261,14 @@ public class SingleBiomeSettingsScreen extends Screen {
 			))
 		).build()));
 
+		Button spawns = Button.builder(
+			this.config.spawnBiomes.isEmpty() ? Component.translatable("bettersinglebiome.spawns.none") : biomeListName(this.config.spawnBiomes),
+			button -> this.minecraft.gui.setScreen(new BiomeSelectScreen(
+				this, Component.translatable("bettersinglebiome.spawns.title"), this.config.spawnBiomes, this.biomeRegistry(), biome -> true, 0, Integer.MAX_VALUE
+			))
+		).build();
+		spawns.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.spawns.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.spawns"), spawns));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.blocks"), Button.builder(
 			Component.translatable("bettersinglebiome.blocks.button", this.config.blockReplacements.size()),
 			button -> this.minecraft.gui.setScreen(new BlockReplacementScreen(this, this.config))

@@ -120,5 +120,9 @@
 	"bettersinglebiome.preview.title": "預覽",
 	"bettersinglebiome.preview.open": "顯示...",
 	"bettersinglebiome.preview.computing": "正在計算預覽...",
-	"bettersinglebiome.preview.caption": "預覽範圍 %s 格（近似）"
+	"bettersinglebiome.preview.caption": "預覽範圍 %s 格（近似）",
+	"bettersinglebiome.spawns": "生物生成借用",
+	"bettersinglebiome.spawns.none": "僅此生態域",
+	"bettersinglebiome.spawns.title": "借用生物生成",
+	"bettersinglebiome.spawns.tooltip": "所選生態域的生物也會在這個世界自然生成，例如讓蘑菇島出現殭屍和蜘蛛，或讓沙漠出現牛和豬。生物仍需符合原本的生成條件，例如光照等級和地面方塊。"
 }

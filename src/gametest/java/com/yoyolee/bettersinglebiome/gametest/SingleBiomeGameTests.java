@@ -558,4 +558,22 @@ public class SingleBiomeGameTests {
 		check(helper, sets.contains("minecraft:nether_complexes"), "Fortresses/bastions should be possible: " + sets);
 		helper.succeed();
 	}
+
+	@GameTest
+	public void borrowedMobSpawnsAreMerged(final GameTestHelper helper) {
+		net.minecraft.world.level.biome.MobSpawnSettings mushroom = biome(helper, Biomes.MUSHROOM_FIELDS).value().getAttributes()
+			.applyModifier(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS, net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+		check(helper, mushroom.getMobsToSpawn(net.minecraft.world.entity.MobCategory.MONSTER).isEmpty(), "Mushroom fields should have no monsters in vanilla");
+		com.yoyolee.bettersinglebiome.world.MobSpawnMerger merger = new com.yoyolee.bettersinglebiome.world.MobSpawnMerger(List.of(biome(helper, Biomes.PLAINS)));
+		net.minecraft.world.level.biome.MobSpawnSettings merged = merger.apply(mushroom);
+		Set<String> monsters = merged.getMobsToSpawn(net.minecraft.world.entity.MobCategory.MONSTER).unwrap().stream()
+			.map(entry -> net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entry.value().type()).getPath()).collect(Collectors.toSet());
+		Set<String> creatures = merged.getMobsToSpawn(net.minecraft.world.entity.MobCategory.CREATURE).unwrap().stream()
+			.map(entry -> net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entry.value().type()).getPath()).collect(Collectors.toSet());
+		check(helper, monsters.contains("zombie"), "Zombies should be borrowed from plains: " + monsters);
+		check(helper, creatures.contains("mooshroom") && creatures.contains("cow"),
+			"Mooshrooms should stay and cows be added: " + creatures);
+		check(helper, merger.apply(mushroom) == merged, "Merged settings should be cached");
+		helper.succeed();
+	}
 }
