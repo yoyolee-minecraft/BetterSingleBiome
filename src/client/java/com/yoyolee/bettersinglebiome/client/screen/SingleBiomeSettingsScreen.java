@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
@@ -47,6 +48,8 @@ public class SingleBiomeSettingsScreen extends Screen {
 	/** Empty: vanilla nether / end. */
 	private final List<Holder<Biome>> netherBiomes = new ArrayList<>();
 	private final List<Holder<Biome>> endBiomes = new ArrayList<>();
+	private final PreviewMap preview;
+	private int ticks;
 	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this);
 	private RowList list;
 
@@ -65,6 +68,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 			current = SingleBiomeConfig.defaults(plains, overworld, biomes);
 		}
 		this.config = current.toBuilder();
+		this.preview = new PreviewMap(context.worldgenLoadContext().lookupOrThrow(Registries.NOISE));
 		this.dimensionBiomes(LevelStem.NETHER).ifPresent(this.netherBiomes::addAll);
 		this.dimensionBiomes(LevelStem.END).ifPresent(this.endBiomes::addAll);
 	}
@@ -91,6 +95,34 @@ public class SingleBiomeSettingsScreen extends Screen {
 		this.layout.arrangeElements();
 		if (this.list != null) {
 			this.list.updateSize(this.width, this.layout);
+		}
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+		// Most switches do not rebuild the screen, so watch the settings and refresh the preview.
+		if (this.ticks++ % 5 == 0) {
+			this.preview.update(this.config.build(), this.parent.getUiState().getSettings().options().seed());
+		}
+	}
+
+	/** Free width to the right of the settings list, or 0 if there is no room for the preview there. */
+	private int previewSize() {
+		int left = this.width / 2 + 175;
+		int space = this.width - left - 10;
+		int size = Math.min(Math.min(space, 240), this.layout.getContentHeight() - 24);
+		return size >= 100 ? size : 0;
+	}
+
+	@Override
+	public void extractRenderState(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final float a) {
+		super.extractRenderState(graphics, mouseX, mouseY, a);
+		int size = this.previewSize();
+		if (size > 0) {
+			int left = this.width / 2 + 175;
+			int x = left + (this.width - left - size) / 2;
+			this.preview.render(graphics, this.font, x, this.layout.getHeaderHeight() + 6, size);
 		}
 	}
 
@@ -123,6 +155,11 @@ public class SingleBiomeSettingsScreen extends Screen {
 		double scroll = this.list.scrollAmount();
 		List<RowList.Row> rows = new ArrayList<>();
 
+		if (this.list != null && this.previewSize() == 0) {
+			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.preview.title"), Button.builder(
+				Component.translatable("bettersinglebiome.preview.open"), button -> this.minecraft.gui.setScreen(new PreviewScreen(this, this.preview))
+			).build()));
+		}
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.biome")));
 		Button biomesButton = Button.builder(
 			biomeListName(this.config.biomes), button -> this.minecraft.gui.setScreen(new BiomeSelectScreen(
