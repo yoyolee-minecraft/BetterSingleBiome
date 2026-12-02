@@ -216,6 +216,16 @@ public class SingleBiomeSettingsScreen extends Screen {
 				.create(0, 0, RowList.WIDGET_WIDTH, 20, Component.translatable("bettersinglebiome.base_settings"),
 					(button, value) -> this.config.settings = value)));
 
+		RangeSlider heightSlider = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), 0.25F, 3.0F, this.config.terrainHeight,
+			() -> 0.25, () -> 3.0, value -> this.config.terrainHeight = (float) value) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.literal(String.format(java.util.Locale.ROOT, "×%.2f", this.currentValue())));
+			}
+		};
+		heightSlider.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.terrain_height.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.terrain_height"), heightSlider));
+
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.water")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.fluid"),
 			CycleButton.builder((SingleBiomeConfig.FluidMode mode) -> Component.translatable("bettersinglebiome.fluid." + mode.getSerializedName()), this.config.fluid)
@@ -499,7 +509,10 @@ public class SingleBiomeSettingsScreen extends Screen {
 		Registry<NoiseGeneratorSettings> registry = this.context.worldgenLoadContext().lookupOrThrow(Registries.NOISE_SETTINGS);
 		List<Holder<NoiseGeneratorSettings>> options = new ArrayList<>();
 		options.add(this.config.settings);
-		for (ResourceKey<NoiseGeneratorSettings> key : List.of(NoiseGeneratorSettings.OVERWORLD, NoiseGeneratorSettings.LARGE_BIOMES, NoiseGeneratorSettings.AMPLIFIED)) {
+		for (ResourceKey<NoiseGeneratorSettings> key : List.of(
+			NoiseGeneratorSettings.OVERWORLD, NoiseGeneratorSettings.LARGE_BIOMES, NoiseGeneratorSettings.AMPLIFIED,
+			NoiseGeneratorSettings.CAVES, NoiseGeneratorSettings.FLOATING_ISLANDS
+		)) {
 			registry.get(key).ifPresent(holder -> {
 				if (!this.config.settings.is(key)) {
 					options.add(holder);
@@ -517,7 +530,10 @@ public class SingleBiomeSettingsScreen extends Screen {
 		if (key.equals(NoiseGeneratorSettings.LARGE_BIOMES)) {
 			return 1;
 		}
-		return key.equals(NoiseGeneratorSettings.AMPLIFIED) ? 2 : 3;
+		if (key.equals(NoiseGeneratorSettings.AMPLIFIED)) {
+			return 2;
+		}
+		return key.equals(NoiseGeneratorSettings.CAVES) ? 3 : key.equals(NoiseGeneratorSettings.FLOATING_ISLANDS) ? 4 : 5;
 	}
 
 	private static Component settingsName(final Holder<NoiseGeneratorSettings> settings) {
@@ -530,6 +546,12 @@ public class SingleBiomeSettingsScreen extends Screen {
 			}
 			if (key.equals(NoiseGeneratorSettings.AMPLIFIED)) {
 				return Component.translatable("generator.minecraft.amplified");
+			}
+			if (key.equals(NoiseGeneratorSettings.CAVES)) {
+				return Component.translatable("bettersinglebiome.base_settings.caves");
+			}
+			if (key.equals(NoiseGeneratorSettings.FLOATING_ISLANDS)) {
+				return Component.translatable("bettersinglebiome.base_settings.floating_islands");
 			}
 			return (Component) Component.literal(key.identifier().toString());
 		}).orElse(Component.translatable("bettersinglebiome.custom"));

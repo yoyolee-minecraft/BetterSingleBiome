@@ -56,7 +56,9 @@ public final class TerrainTransformer {
 			replacements.put(NoiseRouterData.NOODLE, DensityFunctions.constant(NO_CAVE));
 		}
 
-		Rewriter rewriter = new Rewriter(replacements, !config.noiseCaves());
+		Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post = new HashMap<>();
+		addHeightScale(config.terrainHeight(), post);
+		Rewriter rewriter = new Rewriter(replacements, post, !config.noiseCaves());
 		NoiseRouter router = base.noiseRouter();
 		// The climate fields stay raw: SingleBiomeSource projects them itself for surface biomes and
 		// needs the untouched values to place cave biomes exactly where vanilla would.
@@ -169,6 +171,22 @@ public final class TerrainTransformer {
 		replacements.put(NoiseRouterData.RIDGES_FOLDED, DensityFunctions.cache(new ClimateProjectionFunction(c, e, w, region, ClimateAxis.RIDGES_FOLDED)));
 	}
 
+	/**
+	 * Terrain height multiplier: the offset (base height) is stretched around sea level and the
+	 * jaggedness of peaks is scaled with it. Applied after the climate rewrite, so it scales the
+	 * reshaped terrain.
+	 */
+	private static void addHeightScale(final float scale, final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post) {
+		if (scale == 1.0F) {
+			return;
+		}
+		float shift = NoiseRouterData.GLOBAL_OFFSET * (1.0F - scale);
+		for (OverworldFunctionSet<ResourceKey<DensityFunction>> set : FUNCTION_SETS) {
+			post.put(set.offset(), offset -> DensityFunctions.add(DensityFunctions.mul(offset, DensityFunctions.constant(scale)), DensityFunctions.constant(shift)));
+			post.put(set.jaggedness(), jaggedness -> DensityFunctions.mul(jaggedness, DensityFunctions.constant(scale)));
+		}
+	}
+
 	private static Optional<ResourceKey<DensityFunction>> referencedKey(final DensityFunction function) {
 		return function instanceof DensityFunctions.HolderHolder(Holder<DensityFunction> holder) ? holder.unwrapKey() : Optional.empty();
 	}
@@ -193,18 +211,25 @@ public final class TerrainTransformer {
 	private static final class Rewriter implements DfRewriteRule {
 		private final Map<ResourceKey<DensityFunction>, DensityFunction> replacements;
 		private final Set<ResourceKey<DensityFunction>> keys;
+		/** Applied to the already rewritten function behind a key (so they see the reshaped climate). */
+		private final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post;
 		private final boolean removeCaves;
 		private final Map<DensityFunction, DensityFunction> memo = new IdentityHashMap<>();
 
-		private Rewriter(final Map<ResourceKey<DensityFunction>, DensityFunction> replacements, final boolean removeCaves) {
+		private Rewriter(
+			final Map<ResourceKey<DensityFunction>, DensityFunction> replacements,
+			final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post,
+			final boolean removeCaves
+		) {
 			this.replacements = replacements;
 			this.keys = replacements.keySet();
+			this.post = post;
 			this.removeCaves = removeCaves;
 		}
 
 		@Override
 		public DensityFunction rewrite(final DensityFunction function) {
-			if (this.keys.isEmpty() && !this.removeCaves) {
+			if (this.keys.isEmpty() && this.post.isEmpty() && !this.removeCaves) {
 				return function;
 			}
 			DensityFunction cached = this.memo.get(function);
@@ -220,6 +245,9 @@ public final class TerrainTransformer {
 			Optional<ResourceKey<DensityFunction>> key = referencedKey(function);
 			if (key.isPresent() && this.keys.contains(key.get())) {
 				return this.replacements.get(key.get());
+			}
+			if (key.isPresent() && this.post.containsKey(key.get())) {
+				return this.post.get(key.get()).apply(function.rewriteChildren(this));
 			}
 			// Vanilla: rangeChoice(slopedCheese, -inf, 1.5625, min(slopedCheese, entrances), underground caves).
 			// Without noise caves the solid terrain is just the sloped cheese itself.

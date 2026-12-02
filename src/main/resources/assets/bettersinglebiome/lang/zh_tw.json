@@ -124,5 +124,9 @@
 	"bettersinglebiome.spawns": "生物生成借用",
 	"bettersinglebiome.spawns.none": "僅此生態域",
 	"bettersinglebiome.spawns.title": "借用生物生成",
-	"bettersinglebiome.spawns.tooltip": "所選生態域的生物也會在這個世界自然生成，例如讓蘑菇島出現殭屍和蜘蛛，或讓沙漠出現牛和豬。生物仍需符合原本的生成條件，例如光照等級和地面方塊。"
+	"bettersinglebiome.spawns.tooltip": "所選生態域的生物也會在這個世界自然生成，例如讓蘑菇島出現殭屍和蜘蛛，或讓沙漠出現牛和豬。生物仍需符合原本的生成條件，例如光照等級和地面方塊。",
+	"bettersinglebiome.terrain_height": "地形起伏",
+	"bettersinglebiome.terrain_height.tooltip": "以海平面為中心拉伸地形。小於 1：更平坦。大於 1：山更高、谷更深。只影響主世界類型的地形規模。",
+	"bettersinglebiome.base_settings.caves": "洞穴世界（原版）",
+	"bettersinglebiome.base_settings.floating_islands": "浮空島（原版）"
 }

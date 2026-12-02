@@ -576,4 +576,27 @@ public class SingleBiomeGameTests {
 		check(helper, merger.apply(mushroom) == merged, "Merged settings should be cached");
 		helper.succeed();
 	}
+
+	@GameTest
+	public void terrainHeightScalesRelief(final GameTestHelper helper) {
+		SingleBiomeConfig.Builder flat = config(helper, Biomes.FOREST);
+		flat.terrainHeight = 0.5F;
+		SingleBiomeConfig.Builder tall = config(helper, Biomes.FOREST);
+		tall.terrainHeight = 2.0F;
+		double flatHeight = sampleSurface(helper, flat.build())[0];
+		double normalHeight = sampleSurface(helper, config(helper, Biomes.FOREST).build())[0];
+		double tallHeight = sampleSurface(helper, tall.build())[0];
+		check(helper, flatHeight < normalHeight - 5 && tallHeight > normalHeight + 15,
+			"Terrain height should scale: x0.5=" + flatHeight + " x1=" + normalHeight + " x2=" + tallHeight);
+
+		// Vanilla special shapes are selectable as base settings and keep working.
+		for (ResourceKey<NoiseGeneratorSettings> key : List.of(NoiseGeneratorSettings.CAVES, NoiseGeneratorSettings.FLOATING_ISLANDS)) {
+			SingleBiomeConfig.Builder special = config(helper, Biomes.PLAINS);
+			special.settings = registries(helper).lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(key);
+			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(special.build());
+			NoiseColumn column = generator.getBaseColumn(0, 0, HEIGHT, randomState(helper, generator));
+			check(helper, column != null, "No column for " + key);
+		}
+		helper.succeed();
+	}
 }
