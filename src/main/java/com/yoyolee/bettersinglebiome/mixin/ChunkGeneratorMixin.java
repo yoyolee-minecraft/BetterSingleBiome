@@ -61,7 +61,7 @@ public abstract class ChunkGeneratorMixin {
 	) {
 		SingleBiomeConfig config = SingleBiomeSource.configOf(this.biomeSource);
 		if (config != null && config.isStructureForced(selected.structure())) {
-			return HolderSet.direct(config.biome());
+			return HolderSet.direct(config.allBiomes());
 		}
 		return original;
 	}

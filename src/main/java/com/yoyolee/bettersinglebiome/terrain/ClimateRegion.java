@@ -67,6 +67,22 @@ public final class ClimateRegion {
 		return BIOME_REGIONS.computeIfAbsent(biome, ClimateRegion::compute);
 	}
 
+	/** Union of the regions of several biomes; biomes without overworld data are skipped. */
+	public static Optional<ClimateRegion> forBiomes(final List<ResourceKey<Biome>> biomes) {
+		List<ClimateBox> boxes = new ArrayList<>();
+		for (ResourceKey<Biome> biome : biomes) {
+			forBiome(biome).ifPresent(region -> boxes.addAll(region.boxes()));
+		}
+		return boxes.isEmpty() ? Optional.empty() : Optional.of(new ClimateRegion(boxes));
+	}
+
+	/** Like {@link #project} for all three axes at once, written into {@code out} as [c, e, w]. */
+	public void projectAll(final float continentalness, final float erosion, final float weirdness, final float[] out) {
+		out[0] = this.project(continentalness, erosion, weirdness, ClimateAxis.CONTINENTALNESS);
+		out[1] = this.project(continentalness, erosion, weirdness, ClimateAxis.EROSION);
+		out[2] = this.project(continentalness, erosion, weirdness, ClimateAxis.WEIRDNESS);
+	}
+
 	private static Optional<ClimateRegion> compute(final ResourceKey<Biome> biome) {
 		Climate.ParameterList<ResourceKey<Biome>> overworld = MultiNoiseBiomeSourceParameterList.knownPresets()
 			.get(MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);

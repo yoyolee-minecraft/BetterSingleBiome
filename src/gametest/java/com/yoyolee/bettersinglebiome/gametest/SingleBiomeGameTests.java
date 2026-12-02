@@ -51,7 +51,8 @@ public class SingleBiomeGameTests {
 		RegistryAccess registries = registries(helper);
 		return SingleBiomeConfig.defaults(
 			registries.lookupOrThrow(Registries.BIOME).getOrThrow(biome),
-			registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD)
+			registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD),
+			registries.lookupOrThrow(Registries.BIOME)
 		).toBuilder();
 	}
 
@@ -112,7 +113,9 @@ public class SingleBiomeGameTests {
 		check(helper, settings.seaLevel() == 40, "Sea level not applied");
 		check(helper, generator.getSeaLevel() == 40, "getSeaLevel() ignores the configured sea level: " + generator.getSeaLevel());
 		check(helper, settings.defaultFluid().isAir(), "Fluid not applied");
-		check(helper, !(settings.noiseRouter().continents() instanceof DensityFunctions.HolderHolder), "Terrain was not reshaped");
+		NoiseGeneratorSettings base = registries(helper).lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+		check(helper, settings.noiseRouter().finalDensity() != base.noiseRouter().finalDensity(), "Terrain was not reshaped");
+		check(helper, settings.noiseRouter().continents() == base.noiseRouter().continents(), "Climate fields must stay raw for biome placement");
 		helper.succeed();
 	}
 
@@ -197,7 +200,7 @@ public class SingleBiomeGameTests {
 		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
 		generator.validate();
 
-		BiomeGenerationSettings settings = generator.getBiomeGenerationSettings(builder.biome);
+		BiomeGenerationSettings settings = generator.getBiomeGenerationSettings(builder.biome());
 		List<HolderSet<PlacedFeature>> features = settings.features();
 		check(helper, features.get(GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()).size() == 0, "Vegetation was not removed");
 		Set<String> ores = features.get(GenerationStep.Decoration.UNDERGROUND_ORES.ordinal()).stream()
@@ -255,6 +258,135 @@ public class SingleBiomeGameTests {
 			"Forced desert pyramid should be findable with /locate");
 		check(helper, state.getPlacementsForStructure(structures.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_PLAINS)).isEmpty(),
 			"Disabled plains village should not be findable with /locate");
+		helper.succeed();
+	}
+
+	// ---- 0.2.0: multiple biomes, cave biomes, added features ----
+
+	private static Holder<Biome> biome(final GameTestHelper helper, final ResourceKey<Biome> key) {
+		return registries(helper).lookupOrThrow(Registries.BIOME).getOrThrow(key);
+	}
+
+	/** Biome counts at the surface over a coarse grid, and average ground height per biome. */
+	private static java.util.Map<ResourceKey<Biome>, double[]> surfaceBiomes(final GameTestHelper helper, final SingleBiomeConfig config) {
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		RandomState randomState = randomState(helper, generator);
+		net.minecraft.world.level.biome.BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(randomState);
+		java.util.Map<ResourceKey<Biome>, double[]> result = new java.util.HashMap<>();
+		for (int x = -4096; x < 4096; x += 256) {
+			for (int z = -4096; z < 4096; z += 256) {
+				int height = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, HEIGHT, randomState);
+				ResourceKey<Biome> key = resolver.getNoiseBiome(x >> 2, (height + 2) >> 2, z >> 2).unwrapKey().orElseThrow();
+				double[] stats = result.computeIfAbsent(key, k -> new double[2]);
+				stats[0]++;
+				stats[1] += height;
+			}
+		}
+		result.values().forEach(stats -> stats[1] /= stats[0]);
+		return result;
+	}
+
+	private static String summary(final java.util.Map<ResourceKey<Biome>, double[]> stats) {
+		StringBuilder text = new StringBuilder();
+		stats.forEach((key, value) -> text.append(key.identifier().getPath()).append('=').append((int) value[0]).append(' '));
+		return text.toString();
+	}
+
+	@GameTest
+	public void multipleBiomesShareTheWorld(final GameTestHelper helper) {
+		SingleBiomeConfig.Builder hot = config(helper, Biomes.DESERT);
+		hot.biomes.add(biome(helper, Biomes.SAVANNA));
+		java.util.Map<ResourceKey<Biome>, double[]> hotWorld = surfaceBiomes(helper, hot.build());
+		double desert = hotWorld.getOrDefault(Biomes.DESERT, new double[2])[0];
+		double savanna = hotWorld.getOrDefault(Biomes.SAVANNA, new double[2])[0];
+		double hotTotal = hotWorld.values().stream().mapToDouble(stats -> stats[0]).sum();
+		check(helper, desert + savanna >= hotTotal * 0.99, "Cave biomes leak to the surface: " + summary(hotWorld));
+		check(helper, desert >= 100 && savanna >= 100, "Both biomes should take a real share, got desert " + desert + " savanna " + savanna);
+
+		SingleBiomeConfig.Builder green = config(helper, Biomes.PLAINS);
+		green.biomes.add(biome(helper, Biomes.MEADOW));
+		java.util.Map<ResourceKey<Biome>, double[]> greenWorld = surfaceBiomes(helper, green.build());
+		double[] plains = greenWorld.getOrDefault(Biomes.PLAINS, new double[2]);
+		double[] meadow = greenWorld.getOrDefault(Biomes.MEADOW, new double[2]);
+		check(helper, plains[0] >= 50 && meadow[0] >= 50, "Both plains and meadow should appear, got " + plains[0] + " / " + meadow[0]);
+		check(helper, meadow[1] > plains[1] + 10, "Meadows should sit on higher ground than plains: " + meadow[1] + " vs " + plains[1]);
+		helper.succeed();
+	}
+
+	@GameTest
+	public void caveBiomesStayUnderground(final GameTestHelper helper) {
+		java.util.Map<ResourceKey<Biome>, Integer> withCaves = undergroundBiomes(helper, config(helper, Biomes.PLAINS).build());
+		check(helper, withCaves.containsKey(Biomes.DEEP_DARK), "Deep dark should exist underground: " + withCaves);
+		check(helper, withCaves.containsKey(Biomes.LUSH_CAVES) || withCaves.containsKey(Biomes.DRIPSTONE_CAVES),
+			"Lush or dripstone caves should exist underground: " + withCaves);
+		java.util.Map<ResourceKey<Biome>, double[]> surface = surfaceBiomes(helper, config(helper, Biomes.PLAINS).build());
+		double total = surface.values().stream().mapToDouble(stats -> stats[0]).sum();
+		check(helper, surface.getOrDefault(Biomes.PLAINS, new double[2])[0] >= total * 0.99, "Cave biomes leak to the surface: " + summary(surface));
+
+		SingleBiomeConfig.Builder noCaves = config(helper, Biomes.PLAINS);
+		noCaves.caveBiomes.clear();
+		java.util.Map<ResourceKey<Biome>, Integer> withoutCaves = undergroundBiomes(helper, noCaves.build());
+		check(helper, withoutCaves.keySet().equals(Set.of(Biomes.PLAINS)), "Without cave biomes everything should be plains: " + withoutCaves);
+
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config(helper, Biomes.PLAINS).build());
+		Set<String> sets = generator.createState(registries(helper).lookupOrThrow(Registries.STRUCTURE_SET), randomState(helper, generator), SEED)
+			.possibleStructureSets().stream().map(Holder::getRegisteredName).collect(Collectors.toSet());
+		check(helper, sets.contains("minecraft:ancient_cities"), "Ancient cities should be possible with the deep dark kept: " + sets);
+		helper.succeed();
+	}
+
+	private static java.util.Map<ResourceKey<Biome>, Integer> undergroundBiomes(final GameTestHelper helper, final SingleBiomeConfig config) {
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		RandomState randomState = randomState(helper, generator);
+		net.minecraft.world.level.biome.BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(randomState);
+		java.util.Map<ResourceKey<Biome>, Integer> counts = new java.util.HashMap<>();
+		for (int x = -6144; x < 6144; x += 192) {
+			for (int z = -6144; z < 6144; z += 192) {
+				for (int y : new int[]{-40, 0}) {
+					counts.merge(resolver.getNoiseBiome(x >> 2, y >> 2, z >> 2).unwrapKey().orElseThrow(), 1, Integer::sum);
+				}
+			}
+		}
+		return counts;
+	}
+
+	@GameTest
+	@SuppressWarnings("deprecation")
+	public void addedFeaturesGenerateEverywhere(final GameTestHelper helper) {
+		net.minecraft.core.Registry<PlacedFeature> features = registries(helper).lookupOrThrow(Registries.PLACED_FEATURE);
+		Holder<PlacedFeature> trees = features.getOrThrow(net.minecraft.data.worldgen.placement.VegetationPlacements.TREES_PLAINS);
+		Holder<PlacedFeature> emerald = features.getOrThrow(net.minecraft.data.worldgen.placement.OrePlacements.ORE_EMERALD);
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.DESERT);
+		// Plains already has trees_plains natively: mixing it in must not create a feature order cycle.
+		builder.biomes.add(biome(helper, Biomes.PLAINS));
+		builder.addedFeatures.add(new SingleBiomeConfig.AddedFeature(GenerationStep.Decoration.VEGETAL_DECORATION, trees));
+		builder.addedFeatures.add(new SingleBiomeConfig.AddedFeature(GenerationStep.Decoration.UNDERGROUND_ORES, emerald));
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		generator.validate();
+		for (ResourceKey<Biome> key : List.of(Biomes.DESERT, Biomes.PLAINS, Biomes.DEEP_DARK)) {
+			BiomeGenerationSettings settings = generator.getBiomeGenerationSettings(biome(helper, key));
+			check(helper, settings.features().get(GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()).contains(trees), "Trees missing in " + key);
+			check(helper, settings.features().get(GenerationStep.Decoration.UNDERGROUND_ORES.ordinal()).contains(emerald), "Emerald ore missing in " + key);
+		}
+		helper.succeed();
+	}
+
+	@GameTest
+	public void oldSavesStillLoad(final GameTestHelper helper) {
+		RegistryOps<JsonElement> ops = registries(helper).createSerializationContext(JsonOps.INSTANCE);
+		JsonElement old = com.google.gson.JsonParser.parseString(
+			"{\"type\":\"bettersinglebiome:single_biome\",\"biome\":\"minecraft:desert\",\"settings\":\"minecraft:overworld\",\"fluid\":\"none\"}"
+		);
+		SingleBiomeConfig config = SingleBiomeSource.configOf(ChunkGenerator.CODEC.parse(ops, old).getOrThrow().getBiomeSource());
+		check(helper, config != null && config.biomes().size() == 1 && config.biome().is(Biomes.DESERT), "Old single biome field not read");
+		check(helper, config.caveBiomes().isEmpty(), "Worlds from 0.1.x had no cave biomes and must keep generating the same way");
+
+		SingleBiomeConfig.Builder multi = config(helper, Biomes.DESERT);
+		multi.biomes.add(biome(helper, Biomes.SAVANNA));
+		JsonElement json = ChunkGenerator.CODEC.encodeStart(ops, SingleBiomeGenerator.create(multi.build())).getOrThrow();
+		check(helper, json.getAsJsonObject().has("biomes") && !json.getAsJsonObject().has("biome"), "Several biomes should be saved as a list: " + json);
+		check(helper, multi.build().equals(SingleBiomeSource.configOf(ChunkGenerator.CODEC.parse(ops, json).getOrThrow().getBiomeSource())),
+			"Multi biome config changed after round trip");
 		helper.succeed();
 	}
 }

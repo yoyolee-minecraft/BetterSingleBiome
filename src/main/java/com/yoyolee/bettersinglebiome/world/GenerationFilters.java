@@ -10,6 +10,7 @@ import java.util.function.Function;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.HolderSet;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
@@ -44,20 +45,38 @@ public final class GenerationFilters {
 		));
 	}
 
+	/**
+	 * Native features pass through the step and id filters. Added features are taken out of the native
+	 * lists and appended at the end of their step, in config order, for every biome. That keeps the
+	 * relative feature order identical across biomes, which vanilla requires (otherwise it reports a
+	 * feature order cycle).
+	 */
 	@SuppressWarnings("unchecked")
 	private static BiomeGenerationSettings filter(final BiomeGenerationSettings original, final SingleBiomeConfig config) {
 		HolderSet<WorldCarver> carvers = config.carvers() ? (HolderSet<WorldCarver>) original.getCarvers() : HolderSet.empty();
-		List<HolderSet<PlacedFeature>> features = new ArrayList<>();
+		java.util.Set<Identifier> addedIds = new java.util.HashSet<>();
+		config.addedFeatures().forEach(added -> added.id().ifPresent(addedIds::add));
 		List<HolderSet<PlacedFeature>> originalFeatures = original.features();
-		for (int i = 0; i < originalFeatures.size(); i++) {
-			HolderSet<PlacedFeature> set = originalFeatures.get(i);
+		int stepCount = Math.max(originalFeatures.size(), config.addedFeatures().stream().mapToInt(a -> a.step().ordinal() + 1).max().orElse(0));
+		List<HolderSet<PlacedFeature>> features = new ArrayList<>();
+		for (int i = 0; i < stepCount; i++) {
+			HolderSet<PlacedFeature> set = i < originalFeatures.size() ? originalFeatures.get(i) : HolderSet.empty();
 			if (i >= STEPS.length) {
 				features.add(set);
 				continue;
 			}
 			GenerationStep.Decoration step = STEPS[i];
-			List<Holder<PlacedFeature>> kept = set.stream().filter(feature -> config.isFeatureEnabled(step, feature)).toList();
-			features.add(kept.size() == set.size() ? set : HolderSet.direct(kept));
+			List<Holder<PlacedFeature>> kept = new ArrayList<>(set.stream()
+				.filter(feature -> config.isNativeFeatureEnabled(step, feature))
+				.filter(feature -> feature.unwrapKey().map(key -> !addedIds.contains(key.identifier())).orElse(true))
+				.toList());
+			for (SingleBiomeConfig.AddedFeature added : config.addedFeatures()) {
+				boolean disabled = added.id().map(config.disabledFeatures()::contains).orElse(false);
+				if (added.step() == step && !disabled && !kept.contains(added.feature())) {
+					kept.add(added.feature());
+				}
+			}
+			features.add(kept.size() == set.size() && set.stream().toList().equals(kept) ? set : HolderSet.direct(kept));
 		}
 		return new BiomeGenerationSettings(carvers, features);
 	}

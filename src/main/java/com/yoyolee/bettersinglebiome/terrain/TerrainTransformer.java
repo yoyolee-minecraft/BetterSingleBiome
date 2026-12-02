@@ -53,13 +53,15 @@ public final class TerrainTransformer {
 
 		Rewriter rewriter = new Rewriter(replacements, !config.noiseCaves());
 		NoiseRouter router = base.noiseRouter();
+		// The climate fields stay raw: SingleBiomeSource projects them itself for surface biomes and
+		// needs the untouched values to place cave biomes exactly where vanilla would.
 		NoiseRouter newRouter = new NoiseRouter(
-			rewriter.rewrite(router.temperature()),
-			rewriter.rewrite(router.vegetation()),
-			rewriter.rewrite(router.continents()),
-			rewriter.rewrite(router.erosion()),
+			router.temperature(),
+			router.vegetation(),
+			router.continents(),
+			router.erosion(),
 			rewriter.rewrite(router.depth()),
-			rewriter.rewrite(router.ridges()),
+			router.ridges(),
 			rewriter.rewrite(router.chunkSurfaceLevel()),
 			rewriter.rewrite(router.finalDensity())
 		);
@@ -111,9 +113,9 @@ public final class TerrainTransformer {
 			case VANILLA -> Optional.empty();
 			case CUSTOM -> config.customTerrain().map(box -> new ClimateRegion(List.of(box)));
 			case BIOME -> {
-				Optional<ClimateRegion> region = config.effectiveTerrainBiome().flatMap(ClimateRegion::forBiome);
+				Optional<ClimateRegion> region = ClimateRegion.forBiomes(config.terrainBiomes());
 				if (region.isEmpty()) {
-					LOGGER.info("Biome {} has no overworld climate data, using vanilla terrain", config.effectiveTerrainBiome().orElse(null));
+					LOGGER.info("Biomes {} have no overworld climate data, using vanilla terrain", config.terrainBiomes());
 				}
 				yield config.riversAndCoasts() ? region : region.map(ClimateRegion::withoutWaterTerrain);
 			}

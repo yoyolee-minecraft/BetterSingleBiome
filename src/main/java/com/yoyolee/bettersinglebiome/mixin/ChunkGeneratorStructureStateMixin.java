@@ -39,6 +39,6 @@ public abstract class ChunkGeneratorStructureStateMixin {
 		if (config.isStructureDisabled(entry.structure())) {
 			return HolderSet.empty();
 		}
-		return config.isStructureForced(entry.structure()) ? HolderSet.direct(config.biome()) : original;
+		return config.isStructureForced(entry.structure()) ? HolderSet.direct(config.allBiomes()) : original;
 	}
 }

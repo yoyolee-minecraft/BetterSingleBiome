@@ -45,6 +45,12 @@ public abstract class SearchableListScreen extends Screen {
 		this.repositionElements();
 	}
 
+	@Override
+	public void added() {
+		// Returning from a sub screen: init() is not called again, so refresh the rows here.
+		this.refreshRows();
+	}
+
 	protected void refreshRows() {
 		if (this.list != null) {
 			this.list.setRows(this.buildRows(this.filter.toLowerCase(java.util.Locale.ROOT)));

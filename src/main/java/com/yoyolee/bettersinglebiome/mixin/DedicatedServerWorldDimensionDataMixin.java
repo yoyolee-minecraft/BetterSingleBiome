@@ -23,7 +23,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /**
  * Lets dedicated servers configure the world type through {@code generator-settings} in
  * server.properties, the same way vanilla does for superflat. Example:
- * {@code generator-settings={"biome":"minecraft:desert","fluid":"none"}}
+ * {@code generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"none"}}
  */
 @Mixin(targets = "net.minecraft.server.dedicated.DedicatedServerProperties$WorldDimensionData")
 public abstract class DedicatedServerWorldDimensionDataMixin {
@@ -44,8 +44,13 @@ public abstract class DedicatedServerWorldDimensionDataMixin {
 			return;
 		}
 		JsonObject json = this.generatorSettings.deepCopy();
-		if (!json.has("biome")) {
+		if (!json.has("biome") && !json.has("biomes")) {
 			json.addProperty("biome", "minecraft:plains");
+		}
+		if (!json.has("cave_biomes")) {
+			com.google.gson.JsonArray caves = new com.google.gson.JsonArray();
+			SingleBiomeConfig.VANILLA_CAVE_BIOMES.forEach(key -> caves.add(key.identifier().toString()));
+			json.add("cave_biomes", caves);
 		}
 		if (!json.has("settings")) {
 			json.addProperty("settings", "minecraft:overworld");

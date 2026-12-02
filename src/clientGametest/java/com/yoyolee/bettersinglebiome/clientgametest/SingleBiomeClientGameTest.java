@@ -89,7 +89,8 @@ public class SingleBiomeClientGameTest implements FabricClientGameTest {
 			uiState.updateDimensions((registries, dimensions) -> {
 				SingleBiomeConfig.Builder config = SingleBiomeConfig.defaults(
 					registries.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.DESERT),
-					registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD)
+					registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD),
+					registries.lookupOrThrow(Registries.BIOME)
 				).toBuilder();
 				config.disabledStructures.add(Identifier.withDefaultNamespace("village_desert"));
 				return dimensions.replaceOverworldGenerator(registries, SingleBiomeGenerator.create(config.build()));

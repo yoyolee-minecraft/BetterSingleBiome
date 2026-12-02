@@ -5,7 +5,8 @@
       "generator": {
         "type": "bettersinglebiome:single_biome",
         "biome": "minecraft:plains",
-        "settings": "minecraft:overworld"
+        "settings": "minecraft:overworld",
+        "cave_biomes": ["minecraft:lush_caves", "minecraft:dripstone_caves", "minecraft:deep_dark"]
       }
     },
     "minecraft:the_end": {

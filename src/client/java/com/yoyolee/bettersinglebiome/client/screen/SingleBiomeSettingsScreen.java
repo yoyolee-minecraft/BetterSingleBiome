@@ -50,7 +50,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 			Holder<NoiseGeneratorSettings> overworld = context.worldgenLoadContext()
 				.lookupOrThrow(Registries.NOISE_SETTINGS)
 				.getOrThrow(NoiseGeneratorSettings.OVERWORLD);
-			current = SingleBiomeConfig.defaults(plains, overworld);
+			current = SingleBiomeConfig.defaults(plains, overworld, biomes);
 		}
 		this.config = current.toBuilder();
 	}
@@ -101,9 +101,11 @@ public class SingleBiomeSettingsScreen extends Screen {
 		List<RowList.Row> rows = new ArrayList<>();
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.biome")));
-		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.biome"), Button.builder(
-			biomeName(this.config.biome.unwrapKey()), button -> this.pickBiome(biome -> this.config.biome = biome)
-		).build()));
+		Button biomesButton = Button.builder(
+			biomeListName(this.config.biomes), button -> this.minecraft.gui.setScreen(new BiomeSelectScreen(this, this.config, this.biomeRegistry()))
+		).build();
+		biomesButton.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.biomes.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable(this.config.biomes.size() > 1 ? "bettersinglebiome.biomes" : "bettersinglebiome.biome"), biomesButton));
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.terrain")));
 		TerrainChoice choice = TerrainChoice.of(this.config);
@@ -119,14 +121,14 @@ public class SingleBiomeSettingsScreen extends Screen {
 				this.rebuildRows();
 			});
 		boolean hasClimateData = this.config.terrain != SingleBiomeConfig.TerrainMode.BIOME
-			|| this.config.build().effectiveTerrainBiome().flatMap(ClimateRegion::forBiome).isPresent();
+			|| ClimateRegion.forBiomes(this.config.build().terrainBiomes()).isPresent();
 		terrainButton.setTooltip(Tooltip.create(Component.translatable(
 			hasClimateData ? "bettersinglebiome.terrain.tooltip" : "bettersinglebiome.terrain.no_data"
 		)));
 		rows.add(RowList.row(this.font, terrainLabel(hasClimateData), terrainButton));
 
 		Button terrainBiomeButton = Button.builder(
-			biomeName(this.config.terrainBiome.or(this.config.biome::unwrapKey)),
+			biomeName(this.config.terrainBiome.or(this.config.biome()::unwrapKey)),
 			button -> this.pickBiome(biome -> this.config.terrainBiome = biome.unwrapKey())
 		).build();
 		terrainBiomeButton.active = choice == TerrainChoice.OTHER_BIOME;
@@ -163,12 +165,24 @@ public class SingleBiomeSettingsScreen extends Screen {
 		CycleButton<Boolean> carvers = this.toggle(this.config.carvers, value -> this.config.carvers = value);
 		carvers.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.carvers.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.carvers"), carvers));
+		for (ResourceKey<Biome> caveKey : SingleBiomeConfig.VANILLA_CAVE_BIOMES) {
+			this.biomeRegistry().get(caveKey).ifPresent(cave -> {
+				CycleButton<Boolean> caveToggle = this.toggle(this.config.caveBiomes.contains(cave), value -> {
+					this.config.caveBiomes.remove(cave);
+					if (value) {
+						this.config.caveBiomes.add(cave);
+					}
+				});
+				caveToggle.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.cave_biome.tooltip." + caveKey.identifier().getPath())));
+				rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.cave_biome", biomeName(Optional.of(caveKey))), caveToggle));
+			});
+		}
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.content")));
-		int disabledFeatureCount = this.config.disabledSteps.size() + this.config.disabledFeatures.size();
+		int disabledFeatureCount = this.config.disabledSteps.size() + this.config.disabledFeatures.size() + this.config.addedFeatures.size();
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.features"), Button.builder(
 			Component.translatable("bettersinglebiome.features.button", disabledFeatureCount),
-			button -> this.minecraft.gui.setScreen(new FeatureListScreen(this, this.config))
+			button -> this.minecraft.gui.setScreen(new FeatureListScreen(this, this.config, this.context))
 		).build()));
 		int structureChanges = this.config.disabledStructures.size() + this.config.forcedStructures.size();
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.structures"), Button.builder(
@@ -218,6 +232,21 @@ public class SingleBiomeSettingsScreen extends Screen {
 			box.setTextColor(0xFFFF5555);
 		});
 		return box;
+	}
+
+	private Registry<Biome> biomeRegistry() {
+		return this.context.worldgenLoadContext().lookupOrThrow(Registries.BIOME);
+	}
+
+	private static Component biomeListName(final List<Holder<Biome>> biomes) {
+		net.minecraft.network.chat.MutableComponent text = Component.empty();
+		for (int i = 0; i < biomes.size(); i++) {
+			if (i > 0) {
+				text.append(Component.translatable("bettersinglebiome.biomes.separator"));
+			}
+			text.append(biomeName(biomes.get(i).unwrapKey()));
+		}
+		return text;
 	}
 
 	private void pickBiome(final java.util.function.Consumer<Holder<Biome>> setter) {
@@ -306,7 +335,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 				}
 				case OTHER_BIOME -> {
 					config.terrain = SingleBiomeConfig.TerrainMode.BIOME;
-					config.terrainBiome = config.terrainBiome.or(config.biome::unwrapKey);
+					config.terrainBiome = config.terrainBiome.or(config.biome()::unwrapKey);
 				}
 				case VANILLA -> config.terrain = SingleBiomeConfig.TerrainMode.VANILLA;
 				case CUSTOM -> config.terrain = SingleBiomeConfig.TerrainMode.CUSTOM;

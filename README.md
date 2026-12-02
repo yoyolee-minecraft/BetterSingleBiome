@@ -1,6 +1,6 @@
 # Better Single Biome
 
-Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世界類型。
+Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世界類型，也可以選擇多個生態域。
 
 原版單一生態域有兩個問題：
 
@@ -40,6 +40,28 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 模組或地獄、終界的生態域沒有原版主世界分布資料，選它們時會改用原版地形，這時可以借用其他生態域的地形。
 
+### 複數生態域
+
+可以同時選多個生態域，例如「沙漠＋莽原」或「平原＋草甸」。地形會取所有生態域區域的聯集；每個位置再依氣候選出最接近的生態域，所以每個生態域都會長在它在原版裡的地形上（草甸會在比平原高的地方）。溫度與濕度會拉伸到所選生態域涵蓋的範圍，讓它們分到合理的面積。
+
+生態域分布圖（4096×4096 格，越亮越高）：
+
+![生態域分布](docs/biome_maps.png)
+
+| 組合 | 面積比例 |
+| --- | --- |
+| 沙漠＋莽原 | 51%／49% |
+| 平原＋草甸 | 82%／18% |
+| 雪原＋針葉林＋櫻花樹林 | 48%／50%／2% |
+
+原版裡稀有的生態域（例如只出現在高地的櫻花樹林、草甸）在這裡也會比較少，這是刻意保留原版比例的結果。
+
+### 地底洞穴生態域
+
+原版單一生態域連地底都是同一個生態域，所以沒有繁茂洞穴、鐘乳石洞穴和深暗之域，也就沒有古城（[MC-256596](https://bugs.mojang.com/browse/MC-256596)）。這個模組會在原版會出現洞穴生態域的地底位置保留它們，三種可以分別開關，預設全開。深度是依改造後的地形計算，所以洞穴會在實際地表下方。和原版一樣，極少數位置（約 0.1%）的洞穴生態域會露出地表。
+
+0.1.x 建立的世界沒有洞穴生態域，載入後會維持原樣，不會突然出現新的生態域。
+
 ### 水域
 
 - **海洋流體**：預設、水、熔岩、無（空氣）。
@@ -53,6 +75,7 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 ### 生成內容
 
+- **借用其他生態域的地物**：例如替沙漠加入平原的樹（`trees_plains`），或從尖峭山峰加入綠寶石礦（`ore_emerald`）。加入的地物會在這個世界的所有生態域生成。
 - **地物**：可以整個生成階段關閉（例如所有植被、所有礦物），也可以逐一關閉單一地物（例如只關掉 `ore_coal_upper`）。
 - **結構**：會在此生態域生成的結構可以逐一關閉；其他結構可以「強制生成」，例如在平原生成沙漠神殿。被停用的結構不會出現在 `/locate` 與終界之眼的指向中，強制生成的結構則可以用 `/locate` 找到。部分結構會自己再檢查地形或周圍生態域（例如海底神殿），強制生成也可能不會出現。
 
@@ -68,10 +91,10 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 ```properties
 level-type=bettersinglebiome\:single_biome
-generator-settings={"biome":"minecraft:desert","fluid":"none","disabled_structures":["minecraft:village_desert"]}
+generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"none","disabled_structures":["minecraft:village_desert"]}
 ```
 
-`generator-settings` 可省略任何欄位，省略的會用預設值；不填 `biome` 時是平原。
+`generator-settings` 可省略任何欄位，省略的會用預設值；不填生態域時是平原，不填 `cave_biomes` 時保留三種洞穴生態域。
 
 ### 完整設定格式
 
@@ -79,7 +102,7 @@ generator-settings={"biome":"minecraft:desert","fluid":"none","disabled_structur
 
 ```json
 {
-  "biome": "minecraft:desert",
+  "biomes": ["minecraft:desert", "minecraft:savanna"],
   "settings": "minecraft:overworld",
   "terrain": "biome",
   "terrain_biome": "minecraft:jagged_peaks",
@@ -94,8 +117,13 @@ generator-settings={"biome":"minecraft:desert","fluid":"none","disabled_structur
   "aquifers": true,
   "noise_caves": true,
   "carvers": true,
+  "cave_biomes": ["minecraft:lush_caves", "minecraft:dripstone_caves", "minecraft:deep_dark"],
   "disabled_steps": ["lakes", "fluid_springs"],
   "disabled_features": ["minecraft:patch_cactus"],
+  "added_features": [
+    {"step": "vegetal_decoration", "feature": "minecraft:trees_plains"},
+    {"step": "underground_ores", "feature": "minecraft:ore_emerald"}
+  ],
   "disabled_structures": ["minecraft:village_desert"],
   "forced_structures": ["minecraft:pillager_outpost"]
 }
@@ -103,8 +131,11 @@ generator-settings={"biome":"minecraft:desert","fluid":"none","disabled_structur
 
 | 欄位 | 說明 |
 | --- | --- |
+| `biomes` | 一個或多個地表生態域。只有一個時也可以寫成 `"biome": "minecraft:desert"` |
+| `cave_biomes` | 保留在地底的洞穴生態域，空清單代表不保留 |
+| `added_features` | 從其他生態域借來的地物與它的生成階段 |
 | `terrain` | `biome`（符合生態域，預設）、`vanilla`（原版）、`custom`（使用 `custom_terrain`） |
-| `terrain_biome` | 地形要模仿的生態域，省略時就是 `biome` |
+| `terrain_biome` | 地形要模仿的生態域，省略時就是所有選中生態域的聯集 |
 | `custom_terrain` | 自訂三個氣候維度的範圍，只在 `terrain` 為 `custom` 時使用 |
 | `fluid` | `default`、`water`、`lava`、`none` |
 | `disabled_steps` | 生成階段名稱：`raw_generation`、`lakes`、`local_modifications`、`underground_structures`、`surface_structures`、`strongholds`、`underground_ores`、`underground_decoration`、`fluid_springs`、`vegetal_decoration`、`top_layer_modification` |
@@ -121,7 +152,7 @@ generator-settings={"biome":"minecraft:desert","fluid":"none","disabled_structur
 ./gradlew runGametest
 ```
 
-`runGametest` 會在無頭的測試伺服器上跑自動測試（不需要同意 EULA），內容包含存檔格式往返、各生態域地形差異、乾燥地形、流體、噪聲洞穴、地物與結構過濾，以及 `server.properties` 設定。
+`runGametest` 會在無頭的測試伺服器上跑自動測試（不需要同意 EULA），內容包含存檔格式往返、舊存檔相容、各生態域地形差異、乾燥地形、流體、噪聲洞穴、地物與結構過濾、複數生態域分區、洞穴生態域、借用地物，以及 `server.properties` 設定。測試伺服器也會模擬 Lithium 改寫 `getSeaLevel()` 的情況。
 
 ```bash
 ./gradlew runClientGametest

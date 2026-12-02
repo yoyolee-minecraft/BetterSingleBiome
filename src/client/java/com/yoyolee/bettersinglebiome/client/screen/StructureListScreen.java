@@ -28,14 +28,12 @@ public class StructureListScreen extends SearchableListScreen {
 		this.structures = structures;
 	}
 
-	public static boolean isNative(final Holder<Structure> structure, final SingleBiomeConfig.Builder config) {
-		return structure.value().biomes().contains(config.biome);
-	}
 
 	@Override
 	protected List<RowList.Row> buildRows(final String filter) {
 		List<RowList.Row> natives = new ArrayList<>();
 		List<RowList.Row> others = new ArrayList<>();
+		SingleBiomeConfig snapshot = this.config.build();
 		this.structures.listElements()
 			.sorted(Comparator.comparing(holder -> holder.key().identifier().toString()))
 			.forEach(holder -> {
@@ -43,7 +41,7 @@ public class StructureListScreen extends SearchableListScreen {
 				if (!filter.isEmpty() && !id.toString().contains(filter)) {
 					return;
 				}
-				boolean isNative = isNative(holder, this.config);
+				boolean isNative = snapshot.isStructureNative(holder);
 				boolean enabled = isNative ? !this.config.disabledStructures.contains(id) : this.config.forcedStructures.contains(id);
 				CycleButton<Boolean> toggle = CycleButton.booleanBuilder(
 						Component.translatable(isNative ? "bettersinglebiome.structures.on" : "bettersinglebiome.structures.forced").withStyle(isNative ? ChatFormatting.GREEN : ChatFormatting.GOLD),

@@ -4,13 +4,11 @@
 	"bettersinglebiome.search": "搜尋...",
 	"bettersinglebiome.empty": "沒有符合的項目",
 	"bettersinglebiome.custom": "自訂",
-
 	"bettersinglebiome.section.biome": "生態域",
 	"bettersinglebiome.section.terrain": "地形",
 	"bettersinglebiome.section.water": "水域",
 	"bettersinglebiome.section.caves": "洞穴",
 	"bettersinglebiome.section.content": "生成內容",
-
 	"bettersinglebiome.biome": "生態域",
 	"bettersinglebiome.terrain": "地形樣式",
 	"bettersinglebiome.terrain.same": "符合生態域",
@@ -23,7 +21,6 @@
 	"bettersinglebiome.rivers": "河流與海岸",
 	"bettersinglebiome.rivers.tooltip": "關閉：地形會排除河谷與低窪的海岸地帶，陸地生態域幾乎不會有水。\n海洋、河流與沙灘生態域會一律保留水域地形。",
 	"bettersinglebiome.base_settings": "地形規模",
-
 	"bettersinglebiome.fluid": "海洋流體",
 	"bettersinglebiome.fluid.default": "預設",
 	"bettersinglebiome.fluid.water": "水",
@@ -34,12 +31,10 @@
 	"bettersinglebiome.sea_level.tooltip": "介於 -64 到 320 的 Y 座標。留空使用預設值。",
 	"bettersinglebiome.aquifers": "含水層",
 	"bettersinglebiome.aquifers.tooltip": "地底下有各自水位的水與熔岩區塊。\n關閉後，所有低於海平面的洞穴都會被海洋流體填滿（類似舊版本）。想要乾燥的洞穴，請把海洋流體設為「無」。",
-
 	"bettersinglebiome.noise_caves": "噪聲洞穴",
 	"bettersinglebiome.noise_caves.tooltip": "起司洞穴、義大利麵洞穴、麵條洞穴與洞穴入口。",
 	"bettersinglebiome.carvers": "雕刻洞穴",
 	"bettersinglebiome.carvers.tooltip": "傳統的隧道型洞穴與峽谷。",
-
 	"bettersinglebiome.features": "地物",
 	"bettersinglebiome.features.button": "已變更 %s 項...",
 	"bettersinglebiome.features.title": "地物",
@@ -53,7 +48,6 @@
 	"bettersinglebiome.structures.off": "關閉",
 	"bettersinglebiome.structures.forced": "強制生成",
 	"bettersinglebiome.structures.forced_tooltip": "即使這個結構不屬於此生態域也照樣生成。部分結構會自行檢查地形或周圍生態域，仍然可能不會出現。",
-
 	"bettersinglebiome.step.raw_generation": "原始生成",
 	"bettersinglebiome.step.lakes": "湖泊",
 	"bettersinglebiome.step.local_modifications": "局部修改",
@@ -64,5 +58,23 @@
 	"bettersinglebiome.step.underground_decoration": "地下裝飾",
 	"bettersinglebiome.step.fluid_springs": "泉水",
 	"bettersinglebiome.step.vegetal_decoration": "植被",
-	"bettersinglebiome.step.top_layer_modification": "頂層（雪、冰）"
+	"bettersinglebiome.step.top_layer_modification": "頂層（雪、冰）",
+	"bettersinglebiome.biomes": "生態域",
+	"bettersinglebiome.biomes.title": "生態域",
+	"bettersinglebiome.biomes.selected": "已選擇",
+	"bettersinglebiome.biomes.available": "可選擇",
+	"bettersinglebiome.biomes.separator": "、",
+	"bettersinglebiome.biomes.tooltip": "可以選擇一個或多個生態域。選擇多個時，每個生態域會生成在它在一般世界中的地形上，主要依溫度與濕度分區。",
+	"bettersinglebiome.cave_biome": "地底%s",
+	"bettersinglebiome.cave_biome.tooltip.lush_caves": "在原版會出現繁茂洞穴的地底位置保留它。",
+	"bettersinglebiome.cave_biome.tooltip.dripstone_caves": "在原版會出現鐘乳石洞穴的地底位置保留它。",
+	"bettersinglebiome.cave_biome.tooltip.deep_dark": "在原版會出現深暗之域的地底位置保留它。古城只會在深暗之域生成。",
+	"bettersinglebiome.features.added": "從其他生態域加入",
+	"bettersinglebiome.features.add_label": "加入地物",
+	"bettersinglebiome.features.add": "選擇生態域...",
+	"bettersinglebiome.features.add_tooltip": "借用其他生態域的地物，例如替沙漠加入樹木，或從山地生態域加入綠寶石礦。加入的地物會在這個世界的所有生態域生成。",
+	"bettersinglebiome.features.add_title": "%s的地物",
+	"bettersinglebiome.features.remove": "移除",
+	"bettersinglebiome.features.added_state": "已加入",
+	"bettersinglebiome.features.not_added": "加入"
 }

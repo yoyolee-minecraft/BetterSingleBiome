@@ -1,20 +1,26 @@
 package com.yoyolee.bettersinglebiome.world;
 
+import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.yoyolee.bettersinglebiome.terrain.ClimateBox;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.GenerationStep;
@@ -25,9 +31,12 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 /**
  * Everything that defines a Better Single Biome world. This is what gets written to level.dat,
  * so the terrain is rebuilt from these settings every time the world loads.
+ *
+ * <p>{@code biomes} holds one or more surface biomes. {@code caveBiomes} are vanilla cave biomes
+ * (lush caves, dripstone caves, deep dark) that keep generating underground where vanilla puts them.
  */
 public record SingleBiomeConfig(
-	Holder<Biome> biome,
+	List<Holder<Biome>> biomes,
 	Holder<NoiseGeneratorSettings> settings,
 	TerrainMode terrain,
 	Optional<ResourceKey<Biome>> terrainBiome,
@@ -38,45 +47,105 @@ public record SingleBiomeConfig(
 	boolean aquifers,
 	boolean noiseCaves,
 	boolean carvers,
+	List<Holder<Biome>> caveBiomes,
 	Set<GenerationStep.Decoration> disabledSteps,
 	Set<Identifier> disabledFeatures,
+	List<AddedFeature> addedFeatures,
 	Set<Identifier> disabledStructures,
 	Set<Identifier> forcedStructures
 ) {
+	/** The vanilla cave biomes that can be kept underground. */
+	public static final List<ResourceKey<Biome>> VANILLA_CAVE_BIOMES = List.of(Biomes.LUSH_CAVES, Biomes.DRIPSTONE_CAVES, Biomes.DEEP_DARK);
+
 	private static final Codec<Set<Identifier>> ID_SET_CODEC = Identifier.CODEC.listOf()
 		.xmap(list -> (Set<Identifier>) new LinkedHashSet<>(list), set -> set.stream().sorted().toList());
 	private static final Codec<Set<GenerationStep.Decoration>> STEP_SET_CODEC = GenerationStep.Decoration.CODEC.listOf()
 		.xmap(SingleBiomeConfig::stepSet, set -> set.stream().sorted().toList());
 
+	/** Accepts the old single {@code "biome"} field as well as a {@code "biomes"} list. */
+	private static final MapCodec<List<Holder<Biome>>> BIOMES_CODEC = Codec.mapEither(
+			Biome.CODEC.fieldOf("biome"), Biome.CODEC.listOf().fieldOf("biomes")
+		)
+		.<List<Holder<Biome>>>xmap(
+			either -> either.map(List::of, list -> list),
+			list -> list.size() == 1 ? Either.left(list.getFirst()) : Either.right(list)
+		)
+		.validate(list -> list.isEmpty() ? DataResult.error(() -> "At least one biome is required") : DataResult.success(list));
+
+	/** First half of the fields; the codec builder only takes 16 fields at once. */
+	private record Shape(
+		List<Holder<Biome>> biomes, Holder<NoiseGeneratorSettings> settings, TerrainMode terrain, Optional<ResourceKey<Biome>> terrainBiome,
+		Optional<ClimateBox> customTerrain, boolean riversAndCoasts, Optional<Integer> seaLevel, FluidMode fluid, boolean aquifers
+	) {
+		static final MapCodec<Shape> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
+			BIOMES_CODEC.forGetter(Shape::biomes),
+			NoiseGeneratorSettings.CODEC.fieldOf("settings").forGetter(Shape::settings),
+			TerrainMode.CODEC.optionalFieldOf("terrain", TerrainMode.BIOME).forGetter(Shape::terrain),
+			ResourceKey.codec(Registries.BIOME).optionalFieldOf("terrain_biome").forGetter(Shape::terrainBiome),
+			ClimateBox.CODEC.optionalFieldOf("custom_terrain").forGetter(Shape::customTerrain),
+			Codec.BOOL.optionalFieldOf("rivers_and_coasts", false).forGetter(Shape::riversAndCoasts),
+			Codec.intRange(-64, 320).optionalFieldOf("sea_level").forGetter(Shape::seaLevel),
+			FluidMode.CODEC.optionalFieldOf("fluid", FluidMode.DEFAULT).forGetter(Shape::fluid),
+			Codec.BOOL.optionalFieldOf("aquifers", true).forGetter(Shape::aquifers)
+		).apply(i, Shape::new));
+	}
+
+	/** Second half of the fields. */
+	private record Content(
+		boolean noiseCaves, boolean carvers, List<Holder<Biome>> caveBiomes, Set<GenerationStep.Decoration> disabledSteps,
+		Set<Identifier> disabledFeatures, List<AddedFeature> addedFeatures, Set<Identifier> disabledStructures, Set<Identifier> forcedStructures
+	) {
+		static final MapCodec<Content> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
+			Codec.BOOL.optionalFieldOf("noise_caves", true).forGetter(Content::noiseCaves),
+			Codec.BOOL.optionalFieldOf("carvers", true).forGetter(Content::carvers),
+			// Missing in worlds made with 0.1.x, which had no cave biomes: keep them that way.
+			Biome.CODEC.listOf().optionalFieldOf("cave_biomes", List.of()).forGetter(Content::caveBiomes),
+			STEP_SET_CODEC.optionalFieldOf("disabled_steps", Set.of()).forGetter(Content::disabledSteps),
+			ID_SET_CODEC.optionalFieldOf("disabled_features", Set.of()).forGetter(Content::disabledFeatures),
+			AddedFeature.CODEC.listOf().optionalFieldOf("added_features", List.of()).forGetter(Content::addedFeatures),
+			ID_SET_CODEC.optionalFieldOf("disabled_structures", Set.of()).forGetter(Content::disabledStructures),
+			ID_SET_CODEC.optionalFieldOf("forced_structures", Set.of()).forGetter(Content::forcedStructures)
+		).apply(i, Content::new));
+	}
+
 	public static final MapCodec<SingleBiomeConfig> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
-		Biome.CODEC.fieldOf("biome").forGetter(SingleBiomeConfig::biome),
-		NoiseGeneratorSettings.CODEC.fieldOf("settings").forGetter(SingleBiomeConfig::settings),
-		TerrainMode.CODEC.optionalFieldOf("terrain", TerrainMode.BIOME).forGetter(SingleBiomeConfig::terrain),
-		ResourceKey.codec(Registries.BIOME).optionalFieldOf("terrain_biome").forGetter(SingleBiomeConfig::terrainBiome),
-		ClimateBox.CODEC.optionalFieldOf("custom_terrain").forGetter(SingleBiomeConfig::customTerrain),
-		Codec.BOOL.optionalFieldOf("rivers_and_coasts", false).forGetter(SingleBiomeConfig::riversAndCoasts),
-		Codec.intRange(-64, 320).optionalFieldOf("sea_level").forGetter(SingleBiomeConfig::seaLevel),
-		FluidMode.CODEC.optionalFieldOf("fluid", FluidMode.DEFAULT).forGetter(SingleBiomeConfig::fluid),
-		Codec.BOOL.optionalFieldOf("aquifers", true).forGetter(SingleBiomeConfig::aquifers),
-		Codec.BOOL.optionalFieldOf("noise_caves", true).forGetter(SingleBiomeConfig::noiseCaves),
-		Codec.BOOL.optionalFieldOf("carvers", true).forGetter(SingleBiomeConfig::carvers),
-		STEP_SET_CODEC.optionalFieldOf("disabled_steps", Set.of()).forGetter(SingleBiomeConfig::disabledSteps),
-		ID_SET_CODEC.optionalFieldOf("disabled_features", Set.of()).forGetter(SingleBiomeConfig::disabledFeatures),
-		ID_SET_CODEC.optionalFieldOf("disabled_structures", Set.of()).forGetter(SingleBiomeConfig::disabledStructures),
-		ID_SET_CODEC.optionalFieldOf("forced_structures", Set.of()).forGetter(SingleBiomeConfig::forcedStructures)
-	).apply(i, SingleBiomeConfig::new));
+		Shape.CODEC.forGetter(c -> new Shape(
+			c.biomes, c.settings, c.terrain, c.terrainBiome, c.customTerrain, c.riversAndCoasts, c.seaLevel, c.fluid, c.aquifers
+		)),
+		Content.CODEC.forGetter(c -> new Content(
+			c.noiseCaves, c.carvers, c.caveBiomes, c.disabledSteps, c.disabledFeatures, c.addedFeatures, c.disabledStructures, c.forcedStructures
+		))
+	).apply(i, (shape, content) -> new SingleBiomeConfig(
+		shape.biomes, shape.settings, shape.terrain, shape.terrainBiome, shape.customTerrain, shape.riversAndCoasts, shape.seaLevel,
+		shape.fluid, shape.aquifers, content.noiseCaves, content.carvers, content.caveBiomes, content.disabledSteps,
+		content.disabledFeatures, content.addedFeatures, content.disabledStructures, content.forcedStructures
+	)));
 
 	public SingleBiomeConfig {
+		biomes = List.copyOf(new LinkedHashSet<>(biomes));
+		if (biomes.isEmpty()) {
+			throw new IllegalArgumentException("At least one biome is required");
+		}
+		caveBiomes = List.copyOf(new LinkedHashSet<>(caveBiomes));
 		disabledSteps = stepSet(disabledSteps);
 		disabledFeatures = Set.copyOf(disabledFeatures);
+		addedFeatures = List.copyOf(new LinkedHashSet<>(addedFeatures));
 		disabledStructures = Set.copyOf(disabledStructures);
 		forcedStructures = Set.copyOf(forcedStructures);
 	}
 
-	public static SingleBiomeConfig defaults(final Holder<Biome> biome, final Holder<NoiseGeneratorSettings> settings) {
+	/** Defaults for a new world: the given biome, with the vanilla cave biomes kept underground. */
+	public static SingleBiomeConfig defaults(
+		final Holder<Biome> biome, final Holder<NoiseGeneratorSettings> settings, final HolderGetter<Biome> biomeLookup
+	) {
+		List<Holder<Biome>> caves = VANILLA_CAVE_BIOMES.stream()
+			.map(biomeLookup::get)
+			.flatMap(Optional::stream)
+			.<Holder<Biome>>map(holder -> holder)
+			.toList();
 		return new SingleBiomeConfig(
-			biome, settings, TerrainMode.BIOME, Optional.empty(), Optional.empty(), false, Optional.empty(), FluidMode.DEFAULT,
-			true, true, true, Set.of(), Set.of(), Set.of(), Set.of()
+			List.of(biome), settings, TerrainMode.BIOME, Optional.empty(), Optional.empty(), false, Optional.empty(), FluidMode.DEFAULT,
+			true, true, true, caves, Set.of(), Set.of(), List.of(), Set.of(), Set.of()
 		);
 	}
 
@@ -84,12 +153,28 @@ public record SingleBiomeConfig(
 		return steps.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(steps));
 	}
 
-	/** The biome whose natural terrain should be imitated, if terrain mode is {@link TerrainMode#BIOME}. */
-	public Optional<ResourceKey<Biome>> effectiveTerrainBiome() {
-		return this.terrainBiome.or(this.biome::unwrapKey);
+	/** The first (main) surface biome. */
+	public Holder<Biome> biome() {
+		return this.biomes.getFirst();
 	}
 
-	public boolean isFeatureEnabled(final GenerationStep.Decoration step, final Holder<PlacedFeature> feature) {
+	/** Surface biomes followed by the cave biomes: every biome this world can contain. */
+	public List<Holder<Biome>> allBiomes() {
+		List<Holder<Biome>> all = new java.util.ArrayList<>(this.biomes);
+		this.caveBiomes.stream().filter(biome -> !all.contains(biome)).forEach(all::add);
+		return all;
+	}
+
+	/** Biomes whose natural terrain should be imitated, if terrain mode is {@link TerrainMode#BIOME}. */
+	public List<ResourceKey<Biome>> terrainBiomes() {
+		if (this.terrainBiome.isPresent()) {
+			return List.of(this.terrainBiome.get());
+		}
+		return this.biomes.stream().map(Holder::unwrapKey).flatMap(Optional::stream).toList();
+	}
+
+	/** Native features (the step and id lists apply); added features are handled separately. */
+	public boolean isNativeFeatureEnabled(final GenerationStep.Decoration step, final Holder<PlacedFeature> feature) {
 		if (this.disabledSteps.contains(step)) {
 			return false;
 		}
@@ -104,16 +189,33 @@ public record SingleBiomeConfig(
 		return structure.unwrapKey().map(key -> this.forcedStructures.contains(key.identifier())).orElse(false);
 	}
 
+	public boolean isStructureNative(final Holder<Structure> structure) {
+		HolderSet<Biome> allowed = structure.value().biomes();
+		return this.allBiomes().stream().anyMatch(allowed::contains);
+	}
+
 	/** Whether this structure may generate at all in this world. */
 	public boolean allowsStructure(final Holder<Structure> structure) {
 		if (this.isStructureDisabled(structure)) {
 			return false;
 		}
-		return this.isStructureForced(structure) || structure.value().biomes().contains(this.biome);
+		return this.isStructureForced(structure) || this.isStructureNative(structure);
 	}
 
 	public Builder toBuilder() {
 		return new Builder(this);
+	}
+
+	/** A placed feature added to every biome of the world, at the end of the given step. */
+	public record AddedFeature(GenerationStep.Decoration step, Holder<PlacedFeature> feature) {
+		public static final Codec<AddedFeature> CODEC = RecordCodecBuilder.create(i -> i.group(
+			GenerationStep.Decoration.CODEC.fieldOf("step").forGetter(AddedFeature::step),
+			PlacedFeature.CODEC.fieldOf("feature").forGetter(AddedFeature::feature)
+		).apply(i, AddedFeature::new));
+
+		public java.util.Optional<Identifier> id() {
+			return this.feature.unwrapKey().map(ResourceKey::identifier);
+		}
 	}
 
 	public enum TerrainMode implements StringRepresentable {
@@ -167,7 +269,7 @@ public record SingleBiomeConfig(
 
 	/** Mutable copy used by the customization screen. */
 	public static final class Builder {
-		public Holder<Biome> biome;
+		public final List<Holder<Biome>> biomes;
 		public Holder<NoiseGeneratorSettings> settings;
 		public TerrainMode terrain;
 		public Optional<ResourceKey<Biome>> terrainBiome;
@@ -178,13 +280,15 @@ public record SingleBiomeConfig(
 		public boolean aquifers;
 		public boolean noiseCaves;
 		public boolean carvers;
+		public final List<Holder<Biome>> caveBiomes;
 		public final Set<GenerationStep.Decoration> disabledSteps;
 		public final Set<Identifier> disabledFeatures;
+		public final List<AddedFeature> addedFeatures;
 		public final Set<Identifier> disabledStructures;
 		public final Set<Identifier> forcedStructures;
 
 		private Builder(final SingleBiomeConfig config) {
-			this.biome = config.biome;
+			this.biomes = new java.util.ArrayList<>(config.biomes);
 			this.settings = config.settings;
 			this.terrain = config.terrain;
 			this.terrainBiome = config.terrainBiome;
@@ -195,19 +299,26 @@ public record SingleBiomeConfig(
 			this.aquifers = config.aquifers;
 			this.noiseCaves = config.noiseCaves;
 			this.carvers = config.carvers;
+			this.caveBiomes = new java.util.ArrayList<>(config.caveBiomes);
 			this.disabledSteps = config.disabledSteps.isEmpty()
 				? EnumSet.noneOf(GenerationStep.Decoration.class)
 				: EnumSet.copyOf(config.disabledSteps);
 			this.disabledFeatures = new LinkedHashSet<>(config.disabledFeatures);
+			this.addedFeatures = new java.util.ArrayList<>(config.addedFeatures);
 			this.disabledStructures = new LinkedHashSet<>(config.disabledStructures);
 			this.forcedStructures = new LinkedHashSet<>(config.forcedStructures);
 		}
 
+		/** The first (main) surface biome. */
+		public Holder<Biome> biome() {
+			return this.biomes.getFirst();
+		}
+
 		public SingleBiomeConfig build() {
 			return new SingleBiomeConfig(
-				this.biome, this.settings, this.terrain, this.terrainBiome, this.customTerrain, this.riversAndCoasts, this.seaLevel, this.fluid,
-				this.aquifers, this.noiseCaves, this.carvers,
-				this.disabledSteps, this.disabledFeatures, this.disabledStructures, this.forcedStructures
+				this.biomes, this.settings, this.terrain, this.terrainBiome, this.customTerrain, this.riversAndCoasts, this.seaLevel, this.fluid,
+				this.aquifers, this.noiseCaves, this.carvers, this.caveBiomes,
+				this.disabledSteps, this.disabledFeatures, this.addedFeatures, this.disabledStructures, this.forcedStructures
 			);
 		}
 	}
