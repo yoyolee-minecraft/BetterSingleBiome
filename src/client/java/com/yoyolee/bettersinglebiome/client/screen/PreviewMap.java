@@ -16,6 +16,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.biome.FixedBiomeSource;
@@ -102,7 +103,8 @@ public final class PreviewMap {
 		BiomePicker picker = new BiomePicker(config);
 
 		float[] heights = new float[CELLS * CELLS];
-		boolean[] wet = new boolean[CELLS * CELLS];
+		/** Topmost fluid over the ground: 0 none, 1 water, 2 lava. */
+		byte[] fluids = new byte[CELLS * CELLS];
 		Holder<?>[] biomes = new Holder<?>[CELLS * CELLS];
 		for (int i = 0; i < CELLS; i++) {
 			if (cancelled.getAsBoolean()) {
@@ -113,21 +115,23 @@ public final class PreviewMap {
 				int blockZ = (j - CELLS / 2) * BLOCKS_PER_CELL;
 				NoiseColumn column = generator.getBaseColumn(blockX, blockZ, bounds, randomState);
 				int top = bounds.getMinY();
-				boolean fluidOnTop = false;
+				byte fluidOnTop = 0;
 				for (int y = bounds.getMaxY(); y >= bounds.getMinY(); y--) {
 					BlockState state = column.getBlock(y);
 					if (state.isAir()) {
 						continue;
 					}
 					if (!state.getFluidState().isEmpty()) {
-						fluidOnTop = true;
+						if (fluidOnTop == 0) {
+							fluidOnTop = state.getFluidState().getType().isSame(Fluids.LAVA) ? (byte) 2 : (byte) 1;
+						}
 						continue;
 					}
 					top = y + 1;
 					break;
 				}
 				heights[i * CELLS + j] = top;
-				wet[i * CELLS + j] = fluidOnTop;
+				fluids[i * CELLS + j] = fluidOnTop;
 				biomes[i * CELLS + j] = picker.pick(sampler.sample(blockX >> 2, top >> 2, blockZ >> 2));
 			}
 		}
@@ -138,9 +142,12 @@ public final class PreviewMap {
 			for (int j = 0; j < CELLS; j++) {
 				float height = heights[i * CELLS + j];
 				int color;
-				if (wet[i * CELLS + j]) {
-					float depth = Math.min(1.0F, (settings.seaLevel() - height) / 40.0F);
-					color = rgb(0.15F, 0.35F - 0.15F * depth, 0.8F - 0.3F * depth);
+				byte fluid = fluids[i * CELLS + j];
+				if (fluid != 0) {
+					float depth = Math.max(0.0F, Math.min(1.0F, (settings.seaLevel() - height) / 40.0F));
+					color = fluid == 2
+						? rgb(0.95F - 0.25F * depth, 0.45F - 0.2F * depth, 0.08F)
+						: rgb(0.15F, 0.35F - 0.15F * depth, 0.8F - 0.3F * depth);
 				} else {
 					@SuppressWarnings("unchecked")
 					Holder<Biome> biome = (Holder<Biome>) biomes[i * CELLS + j];
