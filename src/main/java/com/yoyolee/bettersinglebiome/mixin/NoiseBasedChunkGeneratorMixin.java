@@ -79,16 +79,35 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 				Aquifer.FluidStatus none = new Aquifer.FluidStatus(Integer.MIN_VALUE, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
 				return (x, y, z) -> none;
 			}
-			// A continent surrounded by void gets no sea in its coast band: it would pour off the edge.
-			return config.continent()
-				.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
-				.<Aquifer.FluidPicker>map(continent -> {
-					Aquifer.FluidStatus empty = new Aquifer.FluidStatus(Integer.MIN_VALUE, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
-					return (x, y, z) -> continent.isPastRadius(x, z) ? empty : picker.computeFluid(x, y, z);
-				})
-				.orElse(picker);
+			return picker;
 		});
 		GenerationFilters.installFeatureFilter(this, config);
+	}
+
+	/**
+	 * A continent surrounded by void gets no sea in its coast band: it would pour off the edge. The coast
+	 * follows a seeded noise, so this needs the random state the fluid picker is used with.
+	 */
+	@ModifyExpressionValue(
+		method = {"iterateNoiseColumn", "createNoiseChunk"},
+		at = @At(value = "INVOKE", target = "Ljava/util/function/Supplier;get()Ljava/lang/Object;"),
+		// Optional so a mod that rewrites these methods costs only the dry coast, not a crash; the game
+		// tests turn the expected count into a hard check.
+		require = 0,
+		expect = 2
+	)
+	private Object bettersinglebiome$dryVoidCoast(final Object original, @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) final net.minecraft.world.level.levelgen.RandomState randomState) {
+		SingleBiomeConfig config = this.bettersinglebiome$config;
+		if (config == null || config.islands().isPresent() || !(original instanceof Aquifer.FluidPicker picker)) {
+			return original;
+		}
+		return config.continent()
+			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
+			.<Object>map(continent -> {
+				Aquifer.FluidStatus empty = new Aquifer.FluidStatus(Integer.MIN_VALUE, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+				return (Aquifer.FluidPicker) (x, y, z) -> continent.isPastRadius(randomState, x, z) ? empty : picker.computeFluid(x, y, z);
+			})
+			.orElse(original);
 	}
 
 	@Unique

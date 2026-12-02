@@ -84,7 +84,7 @@ public final class TerrainTransformer {
 				rewriter.rewrite(aquifer.fluidLevelSpreadNoise()),
 				rewriter.rewrite(aquifer.lavaNoise()),
 				rewriter.rewrite(aquifer.exclusion()),
-				rewriter.rewrite(aquifer.surfaceLevel())
+				voidSurfaceLevel(config, rewriter.rewrite(aquifer.surfaceLevel()))
 			))
 			: Optional.empty();
 
@@ -201,6 +201,16 @@ public final class TerrainTransformer {
 			net.minecraft.world.level.levelgen.densityfunction.DistanceMetric.EUCLIDEAN), 0);
 	}
 
+	/** Distance from the origin with the continent's coastline noise applied, see {@link com.yoyolee.bettersinglebiome.world.ContinentSettings}. */
+	public static DensityFunction coastDistance(final com.yoyolee.bettersinglebiome.world.ContinentSettings continent) {
+		if (continent.roughness() <= 0.0F) {
+			return distanceFromOrigin();
+		}
+		DensityFunction noise = DensityFunctions.noise(continent.noise(), continent.noiseScale(), 0.0).clamp(-1.0F, 1.0F);
+		return DensityFunctions.cache(DensityFunctions.add(distanceFromOrigin(),
+			DensityFunctions.mul(noise, DensityFunctions.constant(-continent.radius() * continent.roughness()))));
+	}
+
 	/** Continentalness blends from the configured terrain to ocean between radius and radius + falloff. */
 	private static void addContinent(
 		final NoiseRouter router, final com.yoyolee.bettersinglebiome.world.ContinentSettings continent,
@@ -213,7 +223,7 @@ public final class TerrainTransformer {
 			return;
 		}
 		DensityFunction blend = DensityFunctions.cache(DensityFunctions.clampedMap(
-			distanceFromOrigin(), continent.radius(), continent.edge(), 0.0F, 1.0F
+			coastDistance(continent), continent.radius(), continent.edge(), 0.0F, 1.0F
 		));
 		// Around the void the land only drops to coast level: there is no sea there to fill a sea floor.
 		float target = continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID ? COAST_CONTINENTALNESS : OCEAN_CONTINENTALNESS;
@@ -232,9 +242,23 @@ public final class TerrainTransformer {
 		return config.continent()
 			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
 			.map(continent -> DensityFunctions.min(finalDensity, DensityFunctions.clampedMap(
-				distanceFromOrigin(), continent.edge() - 8, continent.edge(), 64.0F, -64.0F
+				coastDistance(continent), continent.edge() - 8, continent.edge(), 64.0F, -64.0F
 			)))
 			.orElse(finalDensity);
+	}
+
+	/**
+	 * Past a void continent's radius the aquifer would still pick its own lava levels in open air, which
+	 * leaves floating lava in the void. A surface level far below the world makes it fall back to the
+	 * (empty) global fluid there.
+	 */
+	private static DensityFunction voidSurfaceLevel(final SingleBiomeConfig config, final DensityFunction surfaceLevel) {
+		return config.continent()
+			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
+			.map(continent -> DensityFunctions.min(surfaceLevel, DensityFunctions.clampedMap(
+				coastDistance(continent), continent.radius() - 1, continent.radius(), 4096.0F, -4096.0F
+			)))
+			.orElse(surfaceLevel);
 	}
 
 	/** Raises the whole terrain so that its sea level sits at the island altitude. */

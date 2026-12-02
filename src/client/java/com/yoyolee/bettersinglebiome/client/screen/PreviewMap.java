@@ -150,10 +150,10 @@ public final class PreviewMap {
 				int cellX = (i - CELLS / 2) * BLOCKS_PER_CELL;
 				int cellZ = (j - CELLS / 2) * BLOCKS_PER_CELL;
 				boolean voidCell = config.continent()
-					.filter(c -> c.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID && c.isOutside(cellX, cellZ))
+					.filter(c -> c.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID && c.isOutside(randomState, cellX, cellZ))
 					.isPresent() || height <= -60;
 				boolean dryCoast = config.continent()
-					.filter(c -> c.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID && c.isPastRadius(cellX, cellZ))
+					.filter(c -> c.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID && c.isPastRadius(randomState, cellX, cellZ))
 					.isPresent();
 				if (voidCell) {
 					color = 0xFF101018;

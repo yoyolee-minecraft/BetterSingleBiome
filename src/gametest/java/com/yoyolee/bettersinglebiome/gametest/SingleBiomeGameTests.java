@@ -56,6 +56,10 @@ public class SingleBiomeGameTests {
 		).toBuilder();
 	}
 
+	private static Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> coastNoise(final GameTestHelper helper) {
+		return registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.ContinentSettings.NOISE);
+	}
+
 	private static RandomState randomState(final GameTestHelper helper, final NoiseBasedChunkGenerator generator) {
 		return RandomState.create(registries(helper).lookupOrThrow(Registries.NOISE), SEED, generator.generatorSettings().value());
 	}
@@ -603,9 +607,9 @@ public class SingleBiomeGameTests {
 	@GameTest
 	public void continentModes(final GameTestHelper helper) {
 		SingleBiomeConfig.Builder ocean = config(helper, Biomes.PLAINS);
-		ocean.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(800, 200, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.OCEAN));
+		ocean.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(coastNoise(helper), 800, 200, 0.0F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.OCEAN));
 		SingleBiomeConfig.Builder voidAround = config(helper, Biomes.PLAINS);
-		voidAround.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(800, 200, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID));
+		voidAround.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(coastNoise(helper), 800, 200, 0.0F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID));
 		for (SingleBiomeConfig.Builder builder : List.of(ocean, voidAround)) {
 			boolean isVoid = builder == voidAround;
 			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
@@ -622,7 +626,7 @@ public class SingleBiomeGameTests {
 					boolean solid = false;
 					for (int y = -60; y < 200; y++) {
 						BlockState state = column.getBlock(y);
-						wet |= state.is(Blocks.WATER);
+						wet |= isVoid ? !state.getFluidState().isEmpty() : state.is(Blocks.WATER);
 						solid |= !state.isAir() && state.getFluidState().isEmpty();
 					}
 					if (distance <= 700) {
@@ -732,6 +736,88 @@ public class SingleBiomeGameTests {
 		// Features and spawns come from the base biome.
 		check(helper, again.get("features").equals(Biome.DIRECT_CODEC.encodeStart(ops, base.value()).getOrThrow().getAsJsonObject().get("features")), "features differ from base");
 		check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(Biomes.DESERT) == Biomes.DESERT, "vanilla biome should be its own terrain source");
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = 2400)
+	public void continentCoastlineIsIrregular(final GameTestHelper helper) {
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+		com.yoyolee.bettersinglebiome.world.ContinentSettings continent = new com.yoyolee.bettersinglebiome.world.ContinentSettings(
+			coastNoise(helper), 800, 150, 0.6F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.OCEAN);
+		builder.continent = Optional.of(continent);
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		RandomState randomState = randomState(helper, generator);
+		// The Java check (fluids, structures, preview) must match the terrain's density function.
+		net.minecraft.world.level.levelgen.densityfunction.DensityFunction distance =
+			com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.coastDistance(continent);
+		for (int x = -2000; x <= 2000; x += 250) {
+			for (int z = -2000; z <= 2000; z += 250) {
+				double java = continent.coastDistance(randomState, x, z);
+				double density = randomState.sampleBlockValueUncached(distance, x, 0, z);
+				check(helper, Math.abs(java - density) < 0.5, "Coast distance mismatch at " + x + "," + z + ": " + java + " vs " + density);
+			}
+		}
+		// Coast radius along 72 directions: a circle would give the same value everywhere.
+		double[] radii = new double[72];
+		double sum = 0;
+		for (int a = 0; a < radii.length; a++) {
+			double angle = a * Math.PI * 2 / radii.length;
+			int r = 0;
+			while (r < 3000 && !continent.isPastRadius(randomState, (int) (Math.cos(angle) * r), (int) (Math.sin(angle) * r))) {
+				r += 8;
+			}
+			radii[a] = r;
+			sum += r;
+		}
+		double mean = sum / radii.length;
+		double variance = 0;
+		for (double r : radii) {
+			variance += (r - mean) * (r - mean);
+		}
+		double spread = Math.sqrt(variance / radii.length) / mean;
+		check(helper, spread > 0.1, "Coastline is still nearly round: relative spread " + spread);
+		check(helper, !continent.isPastRadius(randomState, 0, 0), "Spawn must be on the continent");
+
+		// Void mode follows the same irregular coast: nothing beyond the edge, no water past the radius.
+		SingleBiomeConfig.Builder voidBuilder = config(helper, Biomes.PLAINS);
+		com.yoyolee.bettersinglebiome.world.ContinentSettings voidContinent =
+			continent.with(800, 150, 0.6F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID);
+		voidBuilder.continent = Optional.of(voidContinent);
+		NoiseBasedChunkGenerator voidGenerator = SingleBiomeGenerator.create(voidBuilder.build());
+		RandomState voidState = randomState(helper, voidGenerator);
+		int outsideChecked = 0;
+		int landChecked = 0;
+		for (int x = -2400; x <= 2400; x += 96) {
+			for (int z = -2400; z <= 2400; z += 96) {
+				boolean outside = voidContinent.isOutside(voidState, x, z);
+				boolean pastRadius = voidContinent.isPastRadius(voidState, x, z);
+				if (!pastRadius && voidContinent.coastDistance(voidState, x, z) > 600) {
+					continue;
+				}
+				NoiseColumn column = voidGenerator.getBaseColumn(x, z, HEIGHT, voidState);
+				boolean wet = false;
+				boolean solid = false;
+				BlockState topBlock = Blocks.AIR.defaultBlockState();
+				for (int y = -60; y < 200; y++) {
+					BlockState state = column.getBlock(y);
+					wet |= !state.getFluidState().isEmpty();
+					solid |= !state.isAir() && state.getFluidState().isEmpty();
+					if (!state.isAir()) {
+						topBlock = state;
+					}
+				}
+				if (outside) {
+					outsideChecked++;
+					check(helper, !solid && !wet, "Blocks in the void at " + x + "," + z);
+				} else if (pastRadius) {
+					// Cave water deep inside the rock is fine; open sea would pour off the edge.
+					check(helper, topBlock.getFluidState().isEmpty(), "Open water in the void coast band at " + x + "," + z);
+				} else {
+					landChecked++;
+				}
+			}
+		}
+		check(helper, outsideChecked > 100 && landChecked > 20, "Too few samples: outside=" + outsideChecked + " land=" + landChecked);
 		helper.succeed();
 	}
 }

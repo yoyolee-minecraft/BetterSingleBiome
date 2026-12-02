@@ -178,5 +178,7 @@
 	"bettersinglebiome.custom_biomes.color.water_fog": "水下霧",
 	"bettersinglebiome.custom_biomes.save": "儲存",
 	"bettersinglebiome.custom_biomes.bad_id": "ID 只能使用 a-z、0-9 和 _（最多 48 個字元）。",
-	"bettersinglebiome.custom_biomes.bad_color": "「%s」不是像 #4f8f3a 這樣的顏色。"
+	"bettersinglebiome.custom_biomes.bad_color": "「%s」不是像 #4f8f3a 這樣的顏色。",
+	"bettersinglebiome.continent.roughness": "海岸線變化",
+	"bettersinglebiome.continent.roughness.tooltip": "0 是圓形大陸。數值越高，海岸線越不規則，會有海灣、半島，偶爾還有離岸的小島。"
 }

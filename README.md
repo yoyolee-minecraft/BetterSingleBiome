@@ -41,7 +41,13 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 ### 單一大陸
 
-讓陸地只出現在出生點周圍一定半徑內，外面是海洋或虛空。可以調整半徑與邊緣過渡寬度。選「虛空」時大陸邊緣不會有水往外流，結構也不會生成在虛空區域。
+讓陸地只出現在出生點周圍一定半徑內，外面是海洋或虛空。可以調整半徑、邊緣過渡寬度與海岸線變化。選「虛空」時大陸邊緣不會有水往外流，結構也不會生成在虛空區域。
+
+海岸線變化用噪聲把海岸往內推或往外推，所以大陸會有海灣、半島，數值高時還會有離岸小島；形狀會隨世界種子改變。這個做法參考 [One Island](https://github.com/klinbee/One-Island)（MIT 授權）。下圖由左到右是 0、0.5、0.8（半徑 1000 格，每格 32 方塊）：
+
+![海岸線](docs/coastline.png)
+
+0.5.x 以前建立、使用單一大陸的世界沒有這個設定，載入後會維持圓形，不會在已生成的區塊旁接出不一樣的海岸。
 
 ### 浮空島
 
@@ -170,7 +176,7 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
   "block_replacements": {"minecraft:grass_block": "minecraft:snow_block"},
   "spawn_biomes": ["minecraft:plains"],
   "terrain_height": 1.0,
-  "continent": {"radius": 1500, "falloff": 300, "outside": "ocean"},
+  "continent": {"radius": 1500, "falloff": 300, "roughness": 0.5, "outside": "ocean"},
   "floating_islands": {"coverage": 0.4, "size": 1.0, "altitude": 100, "thickness": 48},
   "structure_spacing": 1.0,
   "structure_set_spacing": {"minecraft:villages": 0.5}
@@ -189,7 +195,7 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
 | `custom_terrain` | 自訂三個氣候維度的範圍，只在 `terrain` 為 `custom` 時使用 |
 | `fluid` | `default`、`water`、`lava`、`none` |
 | `terrain_height` | 地形起伏倍率，0.1 到 4 |
-| `continent` | 單一大陸：`radius` 半徑、`falloff` 邊緣過渡寬度、`outside` 為 `ocean` 或 `void`。省略就沒有大陸限制 |
+| `continent` | 單一大陸：`radius` 半徑、`falloff` 邊緣過渡寬度、`roughness` 海岸線變化 0 到 1（省略時為 0，也就是圓形）、`outside` 為 `ocean` 或 `void`。省略就沒有大陸限制 |
 | `floating_islands` | 浮空島：`coverage` 0.05 到 0.95、`size` 0.2 到 5、`altitude` 32 到 256、`thickness` 4 到 160。省略就是一般地形 |
 | `structure_spacing` | 所有結構的間距倍率，0.1 到 8 |
 | `structure_set_spacing` | 個別結構組的間距倍率 |

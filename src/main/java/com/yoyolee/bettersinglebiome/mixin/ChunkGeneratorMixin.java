@@ -62,7 +62,7 @@ public abstract class ChunkGeneratorMixin {
 		// No structures in the void around a continent.
 		if (config != null && config.continent().isPresent()
 			&& config.continent().get().outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID
-			&& config.continent().get().isOutside(sourceChunkPos.getMiddleBlockX(), sourceChunkPos.getMiddleBlockZ())) {
+			&& config.continent().get().isOutside(randomState, sourceChunkPos.getMiddleBlockX(), sourceChunkPos.getMiddleBlockZ())) {
 			cir.setReturnValue(false);
 		}
 	}

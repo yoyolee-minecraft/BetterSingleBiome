@@ -178,5 +178,7 @@
 	"bettersinglebiome.custom_biomes.color.water_fog": "Underwater fog",
 	"bettersinglebiome.custom_biomes.save": "Save",
 	"bettersinglebiome.custom_biomes.bad_id": "The ID may only use a-z, 0-9 and _ (up to 48 characters).",
-	"bettersinglebiome.custom_biomes.bad_color": "\"%s\" is not a colour like #4f8f3a."
+	"bettersinglebiome.custom_biomes.bad_color": "\"%s\" is not a colour like #4f8f3a.",
+	"bettersinglebiome.continent.roughness": "Coastline",
+	"bettersinglebiome.continent.roughness.tooltip": "0 gives a round continent. Higher values push the coast in and out with bays, peninsulas and the odd islet off the shore."
 }

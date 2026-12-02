@@ -407,11 +407,12 @@ public class SingleBiomeSettingsScreen extends Screen {
 			.withValues(ContinentChoice.values())
 			.displayOnlyValue()
 			.create(0, 0, RowList.WIDGET_WIDTH, 20, Component.translatable("bettersinglebiome.continent"), (button, value) -> {
-				ContinentSettings current = this.config.continent.orElse(ContinentSettings.DEFAULT);
+				ContinentSettings current = this.config.continent.orElseGet(() -> ContinentSettings.defaults(
+					this.context.worldgenLoadContext().lookupOrThrow(Registries.NOISE).getOrThrow(ContinentSettings.NOISE)));
 				this.config.continent = switch (value) {
 					case OFF -> Optional.empty();
-					case OCEAN -> Optional.of(new ContinentSettings(current.radius(), current.falloff(), ContinentSettings.Outside.OCEAN));
-					case VOID -> Optional.of(new ContinentSettings(current.radius(), current.falloff(), ContinentSettings.Outside.VOID));
+					case OCEAN -> Optional.of(current.with(current.radius(), current.falloff(), current.roughness(), ContinentSettings.Outside.OCEAN));
+					case VOID -> Optional.of(current.with(current.radius(), current.falloff(), current.roughness(), ContinentSettings.Outside.VOID));
 				};
 				this.rebuildRows();
 			});
@@ -422,9 +423,13 @@ public class SingleBiomeSettingsScreen extends Screen {
 		}
 		ContinentSettings c = this.config.continent.orElseThrow();
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.continent.radius"),
-			blockSlider(64, 8000, c.radius(), value -> this.config.continent = this.config.continent.map(old -> new ContinentSettings(value, old.falloff(), old.outside())))));
+			blockSlider(64, 8000, c.radius(), value -> this.config.continent = this.config.continent.map(old -> old.with(value, old.falloff(), old.roughness(), old.outside())))));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.continent.falloff"),
-			blockSlider(16, 2000, c.falloff(), value -> this.config.continent = this.config.continent.map(old -> new ContinentSettings(old.radius(), value, old.outside())))));
+			blockSlider(16, 2000, c.falloff(), value -> this.config.continent = this.config.continent.map(old -> old.with(old.radius(), value, old.roughness(), old.outside())))));
+		RangeSlider roughness = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), 0.0F, 1.0F, c.roughness(), () -> 0.0, () -> 1.0,
+			value -> this.config.continent = this.config.continent.map(old -> old.with(old.radius(), old.falloff(), (float) value, old.outside())));
+		roughness.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.continent.roughness.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.continent.roughness"), roughness));
 	}
 
 	/** Slider for a distance in blocks, shown as a whole number. */
