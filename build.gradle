@@ -47,6 +47,8 @@ loom {
 			name = "Game Test"
 			source sourceSets.gametest
 			vmArg "-Dfabric-api.gametest"
+			// Turns the mixins' "expect" counts into hard checks, so vanilla changes are caught here.
+			vmArg "-Dmixin.debug.countInjections=true"
 			vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.file('gametest/junit.xml').get().asFile}"
 			runDir "build/gametest"
 		}

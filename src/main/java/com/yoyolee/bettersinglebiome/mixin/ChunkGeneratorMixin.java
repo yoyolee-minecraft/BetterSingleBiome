@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Structure filtering: disabled structures never start, forced structures ignore their biome list. */
-@Mixin(ChunkGenerator.class)
+@Mixin(value = ChunkGenerator.class, priority = 1500)
 public abstract class ChunkGeneratorMixin {
 	@Shadow
 	@Final

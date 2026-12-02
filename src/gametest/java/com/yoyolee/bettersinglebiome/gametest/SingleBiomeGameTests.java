@@ -110,6 +110,7 @@ public class SingleBiomeGameTests {
 
 		NoiseGeneratorSettings settings = generator.generatorSettings().value();
 		check(helper, settings.seaLevel() == 40, "Sea level not applied");
+		check(helper, generator.getSeaLevel() == 40, "getSeaLevel() ignores the configured sea level: " + generator.getSeaLevel());
 		check(helper, settings.defaultFluid().isAir(), "Fluid not applied");
 		check(helper, !(settings.noiseRouter().continents() instanceof DensityFunctions.HolderHolder), "Terrain was not reshaped");
 		helper.succeed();

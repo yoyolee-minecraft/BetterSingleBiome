@@ -9,6 +9,9 @@
 			"com.yoyolee.bettersinglebiome.gametest.SingleBiomeGameTests"
 		]
 	},
+	"mixins": [
+		"bettersinglebiome-gametest.mixins.json"
+	],
 	"depends": {
 		"bettersinglebiome": "*",
 		"fabric-gametest-api-v1": "*"

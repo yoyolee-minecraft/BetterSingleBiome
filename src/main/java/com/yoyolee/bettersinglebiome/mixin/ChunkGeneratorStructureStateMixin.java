@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.At;
  * Keeps the structure placement index (used by /locate, explorer maps and eyes of ender) in line with
  * the world's structure settings: forced structures are findable, disabled ones are not.
  */
-@Mixin(ChunkGeneratorStructureState.class)
+@Mixin(value = ChunkGeneratorStructureState.class, priority = 1500)
 public abstract class ChunkGeneratorStructureStateMixin {
 	@Shadow
 	@Final

@@ -32,8 +32,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  *
  * <p>The reshaped settings are computed on first use. Generators are also created while world presets
  * are decoded, and at that point the noise settings registry may not be bound yet.
+ *
+ * <p>Other mods rewrite methods of this class (Lithium overwrites {@code getSeaLevel()}). Simple getters
+ * are therefore handled at {@code HEAD}, which Mixin allows even on rewritten methods, and the higher
+ * priority lets the field redirects apply on top of other mods' changes.
  */
-@Mixin(NoiseBasedChunkGenerator.class)
+@Mixin(value = NoiseBasedChunkGenerator.class, priority = 1500)
 public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 	@Shadow
 	@Final
@@ -42,6 +46,9 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 
 	@Unique
 	private @Nullable SingleBiomeConfig bettersinglebiome$config;
+
+	@Unique
+	private @Nullable Holder<NoiseGeneratorSettings> bettersinglebiome$baseSettings;
 
 	@Unique
 	private volatile @Nullable Holder<NoiseGeneratorSettings> bettersinglebiome$effectiveSettings;
@@ -62,6 +69,7 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 			return;
 		}
 		this.bettersinglebiome$config = config;
+		this.bettersinglebiome$baseSettings = baseSettings;
 		this.globalFluidPicker = Suppliers.memoize(() -> createFluidPicker(this.bettersinglebiome$effectiveSettings(baseSettings).value()));
 		GenerationFilters.installFeatureFilter(this, config);
 	}
@@ -85,21 +93,60 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 		return effective;
 	}
 
+	@Unique
+	private @Nullable NoiseGeneratorSettings bettersinglebiome$effectiveOrNull() {
+		Holder<NoiseGeneratorSettings> base = this.bettersinglebiome$baseSettings;
+		return base == null ? null : this.bettersinglebiome$effectiveSettings(base).value();
+	}
+
 	/**
-	 * Every read of the settings that matters for generation goes through the reshaped settings.
+	 * Reads of the settings inside the generation methods go through the reshaped settings.
 	 * {@code stable(...)} and the vanilla codec keep seeing the original registry holder.
+	 * {@code expect} is the vanilla count and is only checked in development (mixin.debug.countInjections).
 	 */
 	@ModifyExpressionValue(
 		method = {
-			"createNoiseChunk", "getOrigin", "generatorSettings", "addDebugScreenInfo", "iterateNoiseColumn", "buildTerrain",
-			"doFill", "debugPreliminarySurfaceLevel", "getGenDepth", "getSeaLevel", "getMinY", "spawnOriginalMobs"
+			"createNoiseChunk", "getOrigin", "addDebugScreenInfo", "iterateNoiseColumn", "buildTerrain",
+			"doFill", "debugPreliminarySurfaceLevel", "spawnOriginalMobs"
 		},
 		at = @At(value = "FIELD", target = "Lnet/minecraft/world/level/levelgen/NoiseBasedChunkGenerator;settings:Lnet/minecraft/core/Holder;"),
-		// All reads in those methods; fails loudly if a method is renamed in a future version.
-		require = 16
+		require = 1,
+		expect = 12
 	)
 	private Holder<NoiseGeneratorSettings> bettersinglebiome$useEffectiveSettings(final Holder<NoiseGeneratorSettings> original) {
 		return this.bettersinglebiome$effectiveSettings(original);
+	}
+
+	@Inject(method = "generatorSettings", at = @At("HEAD"), cancellable = true)
+	private void bettersinglebiome$generatorSettings(final CallbackInfoReturnable<Holder<NoiseGeneratorSettings>> cir) {
+		Holder<NoiseGeneratorSettings> base = this.bettersinglebiome$baseSettings;
+		if (base != null) {
+			cir.setReturnValue(this.bettersinglebiome$effectiveSettings(base));
+		}
+	}
+
+	@Inject(method = "getSeaLevel", at = @At("HEAD"), cancellable = true)
+	private void bettersinglebiome$seaLevel(final CallbackInfoReturnable<Integer> cir) {
+		NoiseGeneratorSettings settings = this.bettersinglebiome$effectiveOrNull();
+		if (settings != null) {
+			cir.setReturnValue(settings.seaLevel());
+		}
+	}
+
+	@Inject(method = "getGenDepth", at = @At("HEAD"), cancellable = true)
+	private void bettersinglebiome$genDepth(final CallbackInfoReturnable<Integer> cir) {
+		NoiseGeneratorSettings settings = this.bettersinglebiome$effectiveOrNull();
+		if (settings != null) {
+			cir.setReturnValue(settings.noiseSettings().height());
+		}
+	}
+
+	@Inject(method = "getMinY", at = @At("HEAD"), cancellable = true)
+	private void bettersinglebiome$minY(final CallbackInfoReturnable<Integer> cir) {
+		NoiseGeneratorSettings settings = this.bettersinglebiome$effectiveOrNull();
+		if (settings != null) {
+			cir.setReturnValue(settings.noiseSettings().minY());
+		}
 	}
 
 	@Inject(method = "codec", at = @At("HEAD"), cancellable = true)

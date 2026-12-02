@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "com.yoyolee.bettersinglebiome.gametest.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"OverwrittenSeaLevelMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}
