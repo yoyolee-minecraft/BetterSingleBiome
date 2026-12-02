@@ -599,4 +599,49 @@ public class SingleBiomeGameTests {
 		}
 		helper.succeed();
 	}
+
+	@GameTest
+	public void continentModes(final GameTestHelper helper) {
+		SingleBiomeConfig.Builder ocean = config(helper, Biomes.PLAINS);
+		ocean.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(800, 200, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.OCEAN));
+		SingleBiomeConfig.Builder voidAround = config(helper, Biomes.PLAINS);
+		voidAround.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(800, 200, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID));
+		for (SingleBiomeConfig.Builder builder : List.of(ocean, voidAround)) {
+			boolean isVoid = builder == voidAround;
+			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			RandomState randomState = randomState(helper, generator);
+			int insideWet = 0, inside = 0, outsideWet = 0, outsideSolid = 0, outside = 0;
+			for (int x = -2000; x <= 2000; x += 100) {
+				for (int z = -2000; z <= 2000; z += 100) {
+					double distance = Math.sqrt((double) x * x + (double) z * z);
+					if (distance > 700 && distance < 1100) {
+						continue;
+					}
+					NoiseColumn column = generator.getBaseColumn(x, z, HEIGHT, randomState);
+					boolean wet = false;
+					boolean solid = false;
+					for (int y = -60; y < 200; y++) {
+						BlockState state = column.getBlock(y);
+						wet |= state.is(Blocks.WATER);
+						solid |= !state.isAir() && state.getFluidState().isEmpty();
+					}
+					if (distance <= 700) {
+						inside++;
+						if (wet) insideWet++;
+					} else {
+						outside++;
+						if (wet) outsideWet++;
+						if (solid) outsideSolid++;
+					}
+				}
+			}
+			check(helper, insideWet < inside * 0.1, "Continent interior should stay mostly dry: " + insideWet + "/" + inside);
+			if (isVoid) {
+				check(helper, outsideWet == 0 && outsideSolid == 0, "Void mode left blocks outside: wet=" + outsideWet + " solid=" + outsideSolid);
+			} else {
+				check(helper, outsideWet > outside * 0.9, "Ocean mode should be sea outside: " + outsideWet + "/" + outside);
+			}
+		}
+		helper.succeed();
+	}
 }

@@ -128,5 +128,13 @@
 	"bettersinglebiome.terrain_height": "地形起伏",
 	"bettersinglebiome.terrain_height.tooltip": "以海平面為中心拉伸地形。小於 1：更平坦。大於 1：山更高、谷更深。只影響主世界類型的地形規模。",
 	"bettersinglebiome.base_settings.caves": "洞穴世界（原版）",
-	"bettersinglebiome.base_settings.floating_islands": "浮空島（原版）"
+	"bettersinglebiome.base_settings.floating_islands": "浮空島（原版）",
+	"bettersinglebiome.continent": "單一大陸",
+	"bettersinglebiome.continent.off": "關閉",
+	"bettersinglebiome.continent.ocean": "海洋包圍",
+	"bettersinglebiome.continent.void": "虛空包圍",
+	"bettersinglebiome.continent.tooltip": "以出生點為中心的一塊大陸。海洋包圍：超過半徑後地形逐漸沉入海中。虛空包圍：邊緣之外什麼都沒有（沒有海水，也沒有結構）。",
+	"bettersinglebiome.continent.radius": "大陸半徑",
+	"bettersinglebiome.continent.falloff": "海岸寬度",
+	"bettersinglebiome.blocks_count": "%s 格"
 }

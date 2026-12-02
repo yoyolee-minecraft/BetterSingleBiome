@@ -2,6 +2,7 @@ package com.yoyolee.bettersinglebiome.client.screen;
 
 import com.yoyolee.bettersinglebiome.terrain.ClimateBox;
 import com.yoyolee.bettersinglebiome.terrain.ClimateRegion;
+import com.yoyolee.bettersinglebiome.world.ContinentSettings;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeSource;
@@ -225,6 +226,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 		};
 		heightSlider.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.terrain_height.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.terrain_height"), heightSlider));
+		this.addContinentRows(rows);
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.water")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.fluid"),
@@ -344,6 +346,47 @@ public class SingleBiomeSettingsScreen extends Screen {
 
 	private Component dimensionLabel(final List<Holder<Biome>> biomes) {
 		return biomes.isEmpty() ? Component.translatable("bettersinglebiome.dimensions.vanilla") : biomeListName(biomes);
+	}
+
+	private enum ContinentChoice { OFF, OCEAN, VOID }
+
+	private void addContinentRows(final List<RowList.Row> rows) {
+		ContinentChoice choice = this.config.continent
+			.map(c -> c.outside() == ContinentSettings.Outside.VOID ? ContinentChoice.VOID : ContinentChoice.OCEAN)
+			.orElse(ContinentChoice.OFF);
+		CycleButton<ContinentChoice> mode = CycleButton.builder(
+				(ContinentChoice value) -> Component.translatable("bettersinglebiome.continent." + value.name().toLowerCase(java.util.Locale.ROOT)), choice)
+			.withValues(ContinentChoice.values())
+			.displayOnlyValue()
+			.create(0, 0, RowList.WIDGET_WIDTH, 20, Component.translatable("bettersinglebiome.continent"), (button, value) -> {
+				ContinentSettings current = this.config.continent.orElse(ContinentSettings.DEFAULT);
+				this.config.continent = switch (value) {
+					case OFF -> Optional.empty();
+					case OCEAN -> Optional.of(new ContinentSettings(current.radius(), current.falloff(), ContinentSettings.Outside.OCEAN));
+					case VOID -> Optional.of(new ContinentSettings(current.radius(), current.falloff(), ContinentSettings.Outside.VOID));
+				};
+				this.rebuildRows();
+			});
+		mode.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.continent.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.continent"), mode));
+		if (choice == ContinentChoice.OFF) {
+			return;
+		}
+		ContinentSettings c = this.config.continent.orElseThrow();
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.continent.radius"),
+			blockSlider(64, 8000, c.radius(), value -> this.config.continent = this.config.continent.map(old -> new ContinentSettings(value, old.falloff(), old.outside())))));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.continent.falloff"),
+			blockSlider(16, 2000, c.falloff(), value -> this.config.continent = this.config.continent.map(old -> new ContinentSettings(old.radius(), value, old.outside())))));
+	}
+
+	/** Slider for a distance in blocks, shown as a whole number. */
+	private static RangeSlider blockSlider(final int min, final int max, final int value, final java.util.function.IntConsumer setter) {
+		return new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), min, max, value, () -> min, () -> max, v -> setter.accept((int) Math.round(v))) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.translatable("bettersinglebiome.blocks_count", Math.round(this.currentValue())));
+			}
+		};
 	}
 
 	private void addCustomTerrainRows(final List<RowList.Row> rows) {

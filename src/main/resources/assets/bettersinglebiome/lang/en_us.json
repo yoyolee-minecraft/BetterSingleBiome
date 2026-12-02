@@ -128,5 +128,13 @@
 	"bettersinglebiome.terrain_height": "Terrain height",
 	"bettersinglebiome.terrain_height.tooltip": "Stretches the terrain around sea level. Below 1: flatter. Above 1: higher mountains and deeper valleys. Only affects overworld terrain scales.",
 	"bettersinglebiome.base_settings.caves": "Cave world (vanilla)",
-	"bettersinglebiome.base_settings.floating_islands": "Floating islands (vanilla)"
+	"bettersinglebiome.base_settings.floating_islands": "Floating islands (vanilla)",
+	"bettersinglebiome.continent": "Continent",
+	"bettersinglebiome.continent.off": "Off",
+	"bettersinglebiome.continent.ocean": "Ocean around",
+	"bettersinglebiome.continent.void": "Void around",
+	"bettersinglebiome.continent.tooltip": "One continent around the spawn. Ocean around: the land slopes into the sea beyond the radius. Void around: nothing exists beyond the edge (no sea, no structures).",
+	"bettersinglebiome.continent.radius": "Continent radius",
+	"bettersinglebiome.continent.falloff": "Coast width",
+	"bettersinglebiome.blocks_count": "%s blocks"
 }

@@ -43,10 +43,18 @@ public abstract class ChunkGeneratorMixin {
 	@Inject(method = "tryGenerateStructure", at = @At("HEAD"), cancellable = true)
 	private void bettersinglebiome$skipDisabledStructure(
 		final CallbackInfoReturnable<Boolean> cir,
-		@Local(argsOnly = true) final StructureSet.StructureSelectionEntry selected
+		@Local(argsOnly = true) final StructureSet.StructureSelectionEntry selected,
+		@Local(argsOnly = true) final net.minecraft.world.level.ChunkPos sourceChunkPos
 	) {
 		SingleBiomeConfig config = SingleBiomeSource.configOf(this.biomeSource);
 		if (config != null && config.isStructureDisabled(selected.structure())) {
+			cir.setReturnValue(false);
+			return;
+		}
+		// No structures in the void around a continent.
+		if (config != null && config.continent().isPresent()
+			&& config.continent().get().outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID
+			&& config.continent().get().isOutside(sourceChunkPos.getMiddleBlockX(), sourceChunkPos.getMiddleBlockZ())) {
 			cir.setReturnValue(false);
 		}
 	}

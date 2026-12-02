@@ -58,7 +58,8 @@ public record SingleBiomeConfig(
 	Set<Identifier> forcedStructures,
 	Map<Block, Block> blockReplacements,
 	List<Holder<Biome>> spawnBiomes,
-	float terrainHeight
+	float terrainHeight,
+	Optional<ContinentSettings> continent
 ) {
 	/** The vanilla cave biomes that can be kept underground. */
 	public static final List<ResourceKey<Biome>> VANILLA_CAVE_BIOMES = List.of(Biomes.LUSH_CAVES, Biomes.DRIPSTONE_CAVES, Biomes.DEEP_DARK);
@@ -115,12 +116,13 @@ public record SingleBiomeConfig(
 	}
 
 	/** Third part: blocks and mobs. */
-	private record Extras(Map<Block, Block> blockReplacements, List<Holder<Biome>> spawnBiomes, float terrainHeight) {
+	private record Extras(Map<Block, Block> blockReplacements, List<Holder<Biome>> spawnBiomes, float terrainHeight, Optional<ContinentSettings> continent) {
 		static final MapCodec<Extras> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
 			Codec.unboundedMap(BuiltInRegistries.BLOCK.byNameCodec(), BuiltInRegistries.BLOCK.byNameCodec())
 				.optionalFieldOf("block_replacements", Map.of()).forGetter(Extras::blockReplacements),
 			Biome.CODEC.listOf().optionalFieldOf("spawn_biomes", List.of()).forGetter(Extras::spawnBiomes),
-			Codec.floatRange(0.1F, 4.0F).optionalFieldOf("terrain_height", 1.0F).forGetter(Extras::terrainHeight)
+			Codec.floatRange(0.1F, 4.0F).optionalFieldOf("terrain_height", 1.0F).forGetter(Extras::terrainHeight),
+			ContinentSettings.CODEC.optionalFieldOf("continent").forGetter(Extras::continent)
 		).apply(i, Extras::new));
 	}
 
@@ -131,12 +133,12 @@ public record SingleBiomeConfig(
 		Content.CODEC.forGetter(c -> new Content(
 			c.noiseCaves, c.carvers, c.caveBiomes, c.disabledSteps, c.disabledFeatures, c.addedFeatures, c.disabledStructures, c.forcedStructures
 		)),
-		Extras.CODEC.forGetter(c -> new Extras(c.blockReplacements, c.spawnBiomes, c.terrainHeight))
+		Extras.CODEC.forGetter(c -> new Extras(c.blockReplacements, c.spawnBiomes, c.terrainHeight, c.continent))
 	).apply(i, (shape, content, extras) -> new SingleBiomeConfig(
 		shape.biomes, shape.settings, shape.terrain, shape.terrainBiome, shape.customTerrain, shape.riversAndCoasts, shape.seaLevel,
 		shape.fluid, shape.aquifers, content.noiseCaves, content.carvers, content.caveBiomes, content.disabledSteps,
 		content.disabledFeatures, content.addedFeatures, content.disabledStructures, content.forcedStructures,
-		extras.blockReplacements, extras.spawnBiomes, extras.terrainHeight
+		extras.blockReplacements, extras.spawnBiomes, extras.terrainHeight, extras.continent
 	)));
 
 	public SingleBiomeConfig {
@@ -165,7 +167,7 @@ public record SingleBiomeConfig(
 			.toList();
 		return new SingleBiomeConfig(
 			List.of(biome), settings, TerrainMode.BIOME, Optional.empty(), Optional.empty(), false, Optional.empty(), FluidMode.DEFAULT,
-			true, true, true, caves, Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F
+			true, true, true, caves, Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F, Optional.empty()
 		);
 	}
 
@@ -176,7 +178,7 @@ public record SingleBiomeConfig(
 	public static SingleBiomeConfig forDimension(final List<Holder<Biome>> biomes, final Holder<NoiseGeneratorSettings> settings) {
 		return new SingleBiomeConfig(
 			biomes, settings, TerrainMode.VANILLA, Optional.empty(), Optional.empty(), true, Optional.empty(), FluidMode.DEFAULT,
-			true, true, true, List.of(), Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F
+			true, true, true, List.of(), Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F, Optional.empty()
 		);
 	}
 
@@ -320,6 +322,7 @@ public record SingleBiomeConfig(
 		public final Map<Block, Block> blockReplacements;
 		public final List<Holder<Biome>> spawnBiomes;
 		public float terrainHeight;
+		public Optional<ContinentSettings> continent;
 
 		private Builder(final SingleBiomeConfig config) {
 			this.biomes = new java.util.ArrayList<>(config.biomes);
@@ -344,6 +347,7 @@ public record SingleBiomeConfig(
 			this.blockReplacements = new java.util.LinkedHashMap<>(config.blockReplacements);
 			this.spawnBiomes = new java.util.ArrayList<>(config.spawnBiomes);
 			this.terrainHeight = config.terrainHeight;
+			this.continent = config.continent;
 		}
 
 		/** The first (main) surface biome. */
@@ -356,7 +360,7 @@ public record SingleBiomeConfig(
 				this.biomes, this.settings, this.terrain, this.terrainBiome, this.customTerrain, this.riversAndCoasts, this.seaLevel, this.fluid,
 				this.aquifers, this.noiseCaves, this.carvers, this.caveBiomes,
 				this.disabledSteps, this.disabledFeatures, this.addedFeatures, this.disabledStructures, this.forcedStructures,
-				this.blockReplacements, this.spawnBiomes, this.terrainHeight
+				this.blockReplacements, this.spawnBiomes, this.terrainHeight, this.continent
 			);
 		}
 	}

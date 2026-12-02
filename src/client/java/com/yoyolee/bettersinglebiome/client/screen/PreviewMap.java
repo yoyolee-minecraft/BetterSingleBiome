@@ -143,7 +143,17 @@ public final class PreviewMap {
 				float height = heights[i * CELLS + j];
 				int color;
 				byte fluid = fluids[i * CELLS + j];
-				if (fluid != 0) {
+				int cellX = (i - CELLS / 2) * BLOCKS_PER_CELL;
+				int cellZ = (j - CELLS / 2) * BLOCKS_PER_CELL;
+				boolean voidCell = config.continent()
+					.filter(c -> c.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID && c.isOutside(cellX, cellZ))
+					.isPresent() || height <= -60;
+				boolean dryCoast = config.continent()
+					.filter(c -> c.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID && c.isPastRadius(cellX, cellZ))
+					.isPresent();
+				if (voidCell) {
+					color = 0xFF101018;
+				} else if (fluid != 0 && !dryCoast) {
 					float depth = Math.max(0.0F, Math.min(1.0F, (settings.seaLevel() - height) / 40.0F));
 					color = fluid == 2
 						? rgb(0.95F - 0.25F * depth, 0.45F - 0.2F * depth, 0.08F)

@@ -58,6 +58,7 @@ public final class TerrainTransformer {
 
 		Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post = new HashMap<>();
 		addHeightScale(config.terrainHeight(), post);
+		config.continent().ifPresent(continent -> addContinent(base.noiseRouter(), continent, replacements, post));
 		Rewriter rewriter = new Rewriter(replacements, post, !config.noiseCaves());
 		NoiseRouter router = base.noiseRouter();
 		// The climate fields stay raw: SingleBiomeSource projects them itself for surface biomes and
@@ -70,7 +71,7 @@ public final class TerrainTransformer {
 			rewriter.rewrite(router.depth()),
 			router.ridges(),
 			rewriter.rewrite(router.chunkSurfaceLevel()),
-			rewriter.rewrite(router.finalDensity())
+			voidOutside(config, rewriter.rewrite(router.finalDensity()))
 		);
 
 		Optional<Aquifer.Config> aquifers = config.aquifers()
@@ -185,6 +186,52 @@ public final class TerrainTransformer {
 			post.put(set.offset(), offset -> DensityFunctions.add(DensityFunctions.mul(offset, DensityFunctions.constant(scale)), DensityFunctions.constant(shift)));
 			post.put(set.jaggedness(), jaggedness -> DensityFunctions.mul(jaggedness, DensityFunctions.constant(scale)));
 		}
+	}
+
+	/** Ocean continentalness used outside the continent. */
+	private static final float OCEAN_CONTINENTALNESS = -0.6F;
+	/** Coast continentalness: land close to sea level. */
+	private static final float COAST_CONTINENTALNESS = -0.15F;
+
+	private static DensityFunction distanceFromOrigin() {
+		return DensityFunctions.sliceY(DensityFunctions.distanceToPoint(net.minecraft.core.Vec3i.ZERO,
+			net.minecraft.world.level.levelgen.densityfunction.DistanceMetric.EUCLIDEAN), 0);
+	}
+
+	/** Continentalness blends from the configured terrain to ocean between radius and radius + falloff. */
+	private static void addContinent(
+		final NoiseRouter router, final com.yoyolee.bettersinglebiome.world.ContinentSettings continent,
+		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements,
+		final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post
+	) {
+		Optional<ResourceKey<DensityFunction>> key = referencedKey(router.continents());
+		if (key.isEmpty()) {
+			LOGGER.warn("Noise settings have no named continentalness function, continent mode is skipped");
+			return;
+		}
+		DensityFunction blend = DensityFunctions.cache(DensityFunctions.clampedMap(
+			distanceFromOrigin(), continent.radius(), continent.edge(), 0.0F, 1.0F
+		));
+		// Around the void the land only drops to coast level: there is no sea there to fill a sea floor.
+		float target = continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID ? COAST_CONTINENTALNESS : OCEAN_CONTINENTALNESS;
+		java.util.function.UnaryOperator<DensityFunction> toOcean =
+			continents -> DensityFunctions.cache(DensityFunctions.lerp(blend, continents, DensityFunctions.constant(target)));
+		DensityFunction replaced = replacements.get(key.get());
+		if (replaced != null) {
+			replacements.put(key.get(), toOcean.apply(replaced));
+		} else {
+			post.put(key.get(), toOcean);
+		}
+	}
+
+	/** In void mode nothing solid exists beyond the continent's edge. */
+	private static DensityFunction voidOutside(final SingleBiomeConfig config, final DensityFunction finalDensity) {
+		return config.continent()
+			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
+			.map(continent -> DensityFunctions.min(finalDensity, DensityFunctions.clampedMap(
+				distanceFromOrigin(), continent.edge() - 8, continent.edge(), 64.0F, -64.0F
+			)))
+			.orElse(finalDensity);
 	}
 
 	private static Optional<ResourceKey<DensityFunction>> referencedKey(final DensityFunction function) {

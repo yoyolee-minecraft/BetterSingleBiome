@@ -34,7 +34,8 @@ public class RangeSlider extends AbstractSliderButton {
 	}
 
 	private float current() {
-		return Math.round((this.min + (float) this.value * (this.max - this.min)) * 100.0F) / 100.0F;
+		float raw = this.min + (float) this.value * (this.max - this.min);
+		return this.max - this.min > 50.0F ? Math.round(raw) : Math.round(raw * 100.0F) / 100.0F;
 	}
 
 	@Override
