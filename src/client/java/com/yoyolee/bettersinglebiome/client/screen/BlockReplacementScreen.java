@@ -46,7 +46,7 @@ public class BlockReplacementScreen extends SearchableListScreen {
 	@Override
 	protected List<RowList.Row> buildRows(final String filter) {
 		List<RowList.Row> rows = new ArrayList<>();
-		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.blocks.help").withStyle(ChatFormatting.GRAY)));
+		rows.addAll(RowList.message(this.font, Component.translatable("bettersinglebiome.blocks.help").withStyle(ChatFormatting.GRAY)));
 		List<Block> blocks = new ArrayList<>(COMMON);
 		blocks.addAll(this.extra);
 		for (Block block : blocks) {

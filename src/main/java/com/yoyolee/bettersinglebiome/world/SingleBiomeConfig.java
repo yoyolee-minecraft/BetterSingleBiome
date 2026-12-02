@@ -167,6 +167,17 @@ public record SingleBiomeConfig(
 		);
 	}
 
+	/**
+	 * Settings for the nether or the end: the chosen biomes on that dimension's own terrain, without
+	 * overworld terrain shaping or cave biomes.
+	 */
+	public static SingleBiomeConfig forDimension(final List<Holder<Biome>> biomes, final Holder<NoiseGeneratorSettings> settings) {
+		return new SingleBiomeConfig(
+			biomes, settings, TerrainMode.VANILLA, Optional.empty(), Optional.empty(), true, Optional.empty(), FluidMode.DEFAULT,
+			true, true, true, List.of(), Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of()
+		);
+	}
+
 	private static Set<GenerationStep.Decoration> stepSet(final Collection<GenerationStep.Decoration> steps) {
 		return steps.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(steps));
 	}

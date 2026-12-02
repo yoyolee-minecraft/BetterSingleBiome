@@ -37,6 +37,17 @@ public class RowList extends ContainerObjectSelectionList<RowList.Row> {
 		return new Row(font, label, List.of(), true);
 	}
 
+	/** A long message split over as many rows as it needs. */
+	public static List<Row> message(final Font font, final Component text) {
+		List<Row> rows = new java.util.ArrayList<>();
+		for (FormattedCharSequence line : font.split(text, ROW_WIDTH - 10)) {
+			Row row = new Row(font, Component.empty(), List.of(), true);
+			row.line = line;
+			rows.add(row);
+		}
+		return rows;
+	}
+
 	public static Row row(final Font font, final Component label, final @Nullable AbstractWidget widget) {
 		return new Row(font, label, widget == null ? List.of() : List.of(widget), false);
 	}
@@ -51,6 +62,7 @@ public class RowList extends ContainerObjectSelectionList<RowList.Row> {
 		private final Component label;
 		private final List<AbstractWidget> widgets;
 		private final boolean header;
+		private @Nullable FormattedCharSequence line;
 
 		private Row(final Font font, final Component label, final List<AbstractWidget> widgets, final boolean header) {
 			this.font = font;
@@ -74,7 +86,7 @@ public class RowList extends ContainerObjectSelectionList<RowList.Row> {
 		public void extractContent(final GuiGraphicsExtractor graphics, final int mouseX, final int mouseY, final boolean hovered, final float a) {
 			int textY = this.getContentY() + (20 - this.font.lineHeight) / 2;
 			int labelWidth = this.getContentWidth() - this.widgetsWidth() - 4;
-			List<FormattedCharSequence> lines = this.font.split(this.label, Math.max(20, labelWidth));
+			List<FormattedCharSequence> lines = this.line != null ? List.of(this.line) : this.font.split(this.label, Math.max(20, labelWidth));
 			if (!lines.isEmpty()) {
 				FormattedCharSequence line = lines.getFirst();
 				int x = this.header && this.widgets.isEmpty()

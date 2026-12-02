@@ -109,5 +109,12 @@
 	"bettersinglebiome.presets.open": "載入...",
 	"bettersinglebiome.presets.load": "載入",
 	"bettersinglebiome.presets.delete": "刪除",
-	"bettersinglebiome.presets.none": "還沒有儲存的設定"
+	"bettersinglebiome.presets.none": "還沒有儲存的設定",
+	"bettersinglebiome.section.dimensions": "其他維度",
+	"bettersinglebiome.dimensions.nether": "地獄生態域",
+	"bettersinglebiome.dimensions.end": "終界生態域",
+	"bettersinglebiome.dimensions.vanilla": "原版",
+	"bettersinglebiome.dimensions.nether.tooltip": "替地獄選擇一個或多個生態域。地獄會保留自己的地形，多個生態域會像原版一樣依溫度與濕度分布。",
+	"bettersinglebiome.dimensions.end.tooltip": "替終界選擇一個生態域。終界會保留自己的島嶼地形。",
+	"bettersinglebiome.dimensions.overworld_warning": "主世界選了地獄或終界生態域時，地形仍是主世界地形。想要真正的地獄或終界地形，請用下方的設定。"
 }

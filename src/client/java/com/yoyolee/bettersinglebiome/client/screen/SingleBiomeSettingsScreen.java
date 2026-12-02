@@ -20,6 +20,12 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
 import net.minecraft.core.Holder;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.levelgen.WorldDimensions;
+import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.tags.BiomeTags;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.locale.Language;
@@ -38,6 +44,9 @@ public class SingleBiomeSettingsScreen extends Screen {
 	private SingleBiomeConfig.Builder config;
 	private Component status = Component.empty();
 	private String presetName = "";
+	/** Empty: vanilla nether / end. */
+	private final List<Holder<Biome>> netherBiomes = new ArrayList<>();
+	private final List<Holder<Biome>> endBiomes = new ArrayList<>();
 	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this);
 	private RowList list;
 
@@ -56,6 +65,13 @@ public class SingleBiomeSettingsScreen extends Screen {
 			current = SingleBiomeConfig.defaults(plains, overworld, biomes);
 		}
 		this.config = current.toBuilder();
+		this.dimensionBiomes(LevelStem.NETHER).ifPresent(this.netherBiomes::addAll);
+		this.dimensionBiomes(LevelStem.END).ifPresent(this.endBiomes::addAll);
+	}
+
+	private Optional<List<Holder<Biome>>> dimensionBiomes(final ResourceKey<LevelStem> dimension) {
+		LevelStem stem = this.context.selectedDimensions().dimensions().get(dimension);
+		return stem == null ? Optional.empty() : Optional.ofNullable(SingleBiomeSource.configOf(stem.generator().getBiomeSource())).map(SingleBiomeConfig::biomes);
 	}
 
 	@Override
@@ -93,9 +109,13 @@ public class SingleBiomeSettingsScreen extends Screen {
 
 	private void applyAndClose() {
 		SingleBiomeConfig result = this.config.build();
-		this.parent.getUiState().updateDimensions(
-			(registryAccess, dimensions) -> dimensions.replaceOverworldGenerator(registryAccess, SingleBiomeGenerator.create(result))
-		);
+		List<Holder<Biome>> nether = List.copyOf(this.netherBiomes);
+		List<Holder<Biome>> end = List.copyOf(this.endBiomes);
+		this.parent.getUiState().updateDimensions((registryAccess, dimensions) -> {
+			WorldDimensions updated = dimensions.replaceOverworldGenerator(registryAccess, SingleBiomeGenerator.create(result));
+			updated = withDimension(registryAccess, updated, LevelStem.NETHER, nether, NoiseGeneratorSettings.NETHER);
+			return withDimension(registryAccess, updated, LevelStem.END, end, NoiseGeneratorSettings.END);
+		});
 		this.onClose();
 	}
 
@@ -105,7 +125,9 @@ public class SingleBiomeSettingsScreen extends Screen {
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.biome")));
 		Button biomesButton = Button.builder(
-			biomeListName(this.config.biomes), button -> this.minecraft.gui.setScreen(new BiomeSelectScreen(this, this.config, this.biomeRegistry()))
+			biomeListName(this.config.biomes), button -> this.minecraft.gui.setScreen(new BiomeSelectScreen(
+				this, Component.translatable("bettersinglebiome.biomes.title"), this.config.biomes, this.biomeRegistry(), biome -> true, 1, Integer.MAX_VALUE
+			))
 		).build();
 		biomesButton.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.biomes.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable(this.config.biomes.size() > 1 ? "bettersinglebiome.biomes" : "bettersinglebiome.biome"), biomesButton));
@@ -207,9 +229,66 @@ public class SingleBiomeSettingsScreen extends Screen {
 			button -> this.minecraft.gui.setScreen(new BlockReplacementScreen(this, this.config))
 		).build()));
 
+		this.addDimensionRows(rows);
 		this.addShareRows(rows);
 		this.list.setRows(rows);
 		this.list.setScrollAmount(scroll);
+	}
+
+	/**
+	 * The nether or the end with the given biomes on that dimension's own terrain. With no biomes the
+	 * vanilla generator is put back (only if this mod had replaced it).
+	 */
+	private static WorldDimensions withDimension(
+		final HolderLookup.Provider registries, final WorldDimensions dimensions, final ResourceKey<LevelStem> key,
+		final List<Holder<Biome>> biomes, final ResourceKey<NoiseGeneratorSettings> settingsKey
+	) {
+		LevelStem stem = dimensions.dimensions().get(key);
+		if (stem == null) {
+			return dimensions;
+		}
+		ChunkGenerator generator;
+		if (!biomes.isEmpty()) {
+			Holder<NoiseGeneratorSettings> settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey);
+			generator = SingleBiomeGenerator.create(SingleBiomeConfig.forDimension(biomes, settings));
+		} else if (SingleBiomeSource.configOf(stem.generator().getBiomeSource()) != null) {
+			LevelStem vanilla = registries.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL).value()
+				.createWorldDimensions().dimensions().get(key);
+			if (vanilla == null) {
+				return dimensions;
+			}
+			generator = vanilla.generator();
+		} else {
+			return dimensions;
+		}
+		java.util.Map<ResourceKey<LevelStem>, LevelStem> map = new java.util.LinkedHashMap<>(dimensions.dimensions());
+		map.put(key, new LevelStem(stem.type(), generator));
+		return new WorldDimensions(map);
+	}
+
+	private void addDimensionRows(final List<RowList.Row> rows) {
+		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.dimensions")));
+		boolean overworldUsesOtherDimension = this.config.biomes.stream()
+			.allMatch(biome -> biome.is(BiomeTags.IS_NETHER) || biome.is(BiomeTags.IS_END));
+		if (overworldUsesOtherDimension) {
+			rows.addAll(RowList.message(this.font, Component.translatable("bettersinglebiome.dimensions.overworld_warning").withStyle(ChatFormatting.GOLD)));
+		}
+		Button nether = Button.builder(this.dimensionLabel(this.netherBiomes), button -> this.minecraft.gui.setScreen(new BiomeSelectScreen(
+			this, Component.translatable("bettersinglebiome.dimensions.nether"), this.netherBiomes, this.biomeRegistry(),
+			biome -> true, 0, Integer.MAX_VALUE
+		))).build();
+		nether.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.dimensions.nether.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.dimensions.nether"), nether));
+		Button end = Button.builder(this.dimensionLabel(this.endBiomes), button -> this.minecraft.gui.setScreen(new BiomeSelectScreen(
+			this, Component.translatable("bettersinglebiome.dimensions.end"), this.endBiomes, this.biomeRegistry(),
+			biome -> true, 0, 1
+		))).build();
+		end.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.dimensions.end.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.dimensions.end"), end));
+	}
+
+	private Component dimensionLabel(final List<Holder<Biome>> biomes) {
+		return biomes.isEmpty() ? Component.translatable("bettersinglebiome.dimensions.vanilla") : biomeListName(biomes);
 	}
 
 	private void addCustomTerrainRows(final List<RowList.Row> rows) {
@@ -252,7 +331,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 	private void addShareRows(final List<RowList.Row> rows) {
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.share")));
 		if (!this.status.getString().isEmpty()) {
-			rows.add(RowList.header(this.font, this.status));
+			rows.addAll(RowList.message(this.font, this.status));
 		}
 		Button copy = Button.builder(Component.translatable("bettersinglebiome.share.copy"), button -> {
 			this.minecraft.keyboardHandler.setClipboard(this.exportJson());

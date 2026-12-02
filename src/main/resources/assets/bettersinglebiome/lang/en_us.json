@@ -109,5 +109,12 @@
 	"bettersinglebiome.presets.open": "Load...",
 	"bettersinglebiome.presets.load": "Load",
 	"bettersinglebiome.presets.delete": "Delete",
-	"bettersinglebiome.presets.none": "No saved settings yet"
+	"bettersinglebiome.presets.none": "No saved settings yet",
+	"bettersinglebiome.section.dimensions": "Other Dimensions",
+	"bettersinglebiome.dimensions.nether": "Nether biomes",
+	"bettersinglebiome.dimensions.end": "End biome",
+	"bettersinglebiome.dimensions.vanilla": "Vanilla",
+	"bettersinglebiome.dimensions.nether.tooltip": "Pick one or more biomes for the Nether. The Nether keeps its own terrain. Nether biomes are spread by temperature and humidity like in vanilla.",
+	"bettersinglebiome.dimensions.end.tooltip": "Pick one biome for the End. The End keeps its own islands.",
+	"bettersinglebiome.dimensions.overworld_warning": "Nether/End biomes in the overworld still get overworld terrain. Use the settings below for real Nether or End terrain."
 }

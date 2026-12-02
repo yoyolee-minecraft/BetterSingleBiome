@@ -526,4 +526,36 @@ public class SingleBiomeGameTests {
 			check(helper, deepslate == 0 && blackstone > 500, "Deepslate not replaced: deepslate=" + deepslate + " blackstone=" + blackstone);
 		});
 	}
+
+	@GameTest
+	public void netherDimensionKeepsNetherTerrain(final GameTestHelper helper) {
+		Holder<NoiseGeneratorSettings> nether = registries(helper).lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.NETHER);
+		SingleBiomeConfig config = SingleBiomeConfig.forDimension(
+			List.of(biome(helper, Biomes.CRIMSON_FOREST), biome(helper, Biomes.WARPED_FOREST)), nether
+		);
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		RandomState randomState = randomState(helper, generator);
+		net.minecraft.world.level.biome.BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(randomState);
+		java.util.Map<ResourceKey<Biome>, Integer> counts = new java.util.HashMap<>();
+		for (int x = -4096; x < 4096; x += 256) {
+			for (int z = -4096; z < 4096; z += 256) {
+				counts.merge(resolver.getNoiseBiome(x >> 2, 16, z >> 2).unwrapKey().orElseThrow(), 1, Integer::sum);
+			}
+		}
+		check(helper, counts.keySet().equals(Set.of(Biomes.CRIMSON_FOREST, Biomes.WARPED_FOREST))
+			&& counts.values().stream().allMatch(count -> count > 100), "Nether biomes not both present: " + counts);
+
+		NoiseColumn column = generator.getBaseColumn(0, 0, net.minecraft.world.level.LevelHeightAccessor.create(0, 256), randomState);
+		boolean netherrack = false;
+		for (int y = 1; y < 127; y++) {
+			netherrack |= column.getBlock(y).is(Blocks.NETHERRACK);
+			check(helper, !column.getBlock(y).is(Blocks.WATER) && !column.getBlock(y).is(Blocks.STONE), "Overworld blocks in the nether at y=" + y);
+		}
+		check(helper, netherrack, "No netherrack in the nether column");
+
+		Set<String> sets = generator.createState(registries(helper).lookupOrThrow(Registries.STRUCTURE_SET), randomState, SEED)
+			.possibleStructureSets().stream().map(Holder::getRegisteredName).collect(Collectors.toSet());
+		check(helper, sets.contains("minecraft:nether_complexes"), "Fortresses/bastions should be possible: " + sets);
+		helper.succeed();
+	}
 }

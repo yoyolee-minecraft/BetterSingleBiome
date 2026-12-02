@@ -35,6 +35,7 @@ public final class BiomePicker {
 	private static final long CAVE_MIN_DEPTH = Climate.quantizeCoord(0.2F);
 	private static final int BOX_SIZE = 10;
 	private static volatile Climate.@Nullable ParameterList<ResourceKey<Biome>> vanillaOverworld;
+	private static volatile Climate.@Nullable ParameterList<ResourceKey<Biome>> vanillaNether;
 
 	private final List<Holder<Biome>> surface;
 	private final Map<ResourceKey<Biome>, Holder<Biome>> caves = new HashMap<>();
@@ -183,11 +184,28 @@ public final class BiomePicker {
 		return list;
 	}
 
-	/** Surface entries of a biome in the vanilla table (cave biomes only have underground ones). */
+	private static Climate.ParameterList<ResourceKey<Biome>> vanillaNether() {
+		Climate.ParameterList<ResourceKey<Biome>> list = vanillaNether;
+		if (list == null) {
+			list = MultiNoiseBiomeSourceParameterList.knownPresets().get(MultiNoiseBiomeSourceParameterList.Preset.NETHER);
+			vanillaNether = list;
+		}
+		return list;
+	}
+
+	/**
+	 * Surface entries of a biome in the vanilla overworld table (cave biomes only have underground
+	 * ones), or its entries in the nether table for nether biomes.
+	 */
 	private static List<Climate.ParameterPoint> surfacePoints(final ResourceKey<Biome> biome) {
+		List<Climate.ParameterPoint> points = surfacePoints(biome, vanillaOverworld());
+		return points.isEmpty() ? surfacePoints(biome, vanillaNether()) : points;
+	}
+
+	private static List<Climate.ParameterPoint> surfacePoints(final ResourceKey<Biome> biome, final Climate.ParameterList<ResourceKey<Biome>> table) {
 		List<Climate.ParameterPoint> surface = new ArrayList<>();
 		List<Climate.ParameterPoint> any = new ArrayList<>();
-		for (Pair<Climate.ParameterPoint, ResourceKey<Biome>> entry : vanillaOverworld().values()) {
+		for (Pair<Climate.ParameterPoint, ResourceKey<Biome>> entry : table.values()) {
 			if (entry.getSecond().equals(biome)) {
 				any.add(entry.getFirst());
 				if (entry.getFirst().depth().min() <= 0L && entry.getFirst().depth().max() >= 0L) {

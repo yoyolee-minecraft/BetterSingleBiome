@@ -1,11 +1,11 @@
 package com.yoyolee.bettersinglebiome.client.screen;
 
 import com.ibm.icu.text.Collator;
-import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Predicate;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.screens.Screen;
@@ -14,22 +14,35 @@ import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.biome.Biome;
 
-/** Picks one or more surface biomes. Selected biomes are listed first; the last one cannot be removed. */
+/**
+ * Picks biomes into a list. Selected biomes are listed first. {@code minimum} and {@code maximum} limit
+ * how many can be selected; with a maximum of one, picking a biome replaces the previous one.
+ */
 public class BiomeSelectScreen extends SearchableListScreen {
-	private final SingleBiomeConfig.Builder config;
+	private final List<Holder<Biome>> target;
 	private final Registry<Biome> biomes;
+	private final Predicate<Holder<Biome>> filter;
+	private final int minimum;
+	private final int maximum;
 
-	public BiomeSelectScreen(final Screen parent, final SingleBiomeConfig.Builder config, final Registry<Biome> biomes) {
-		super(parent, Component.translatable("bettersinglebiome.biomes.title"));
-		this.config = config;
+	public BiomeSelectScreen(
+		final Screen parent, final Component title, final List<Holder<Biome>> target, final Registry<Biome> biomes,
+		final Predicate<Holder<Biome>> filter, final int minimum, final int maximum
+	) {
+		super(parent, title);
+		this.target = target;
 		this.biomes = biomes;
+		this.filter = filter;
+		this.minimum = minimum;
+		this.maximum = maximum;
 	}
 
 	@Override
-	protected List<RowList.Row> buildRows(final String filter) {
+	protected List<RowList.Row> buildRows(final String search) {
 		Collator collator = Collator.getInstance(Locale.getDefault());
 		List<Holder<Biome>> all = this.biomes.listElements()
 			.<Holder<Biome>>map(holder -> holder)
+			.filter(this.filter)
 			.sorted(Comparator.comparing(holder -> SingleBiomeSettingsScreen.biomeName(holder.unwrapKey()).getString(), collator))
 			.toList();
 		List<RowList.Row> selected = new ArrayList<>();
@@ -37,22 +50,26 @@ public class BiomeSelectScreen extends SearchableListScreen {
 		for (Holder<Biome> biome : all) {
 			Component name = SingleBiomeSettingsScreen.biomeName(biome.unwrapKey());
 			String id = biome.unwrapKey().map(key -> key.identifier().toString()).orElse("");
-			if (!filter.isEmpty() && !name.getString().toLowerCase(Locale.ROOT).contains(filter) && !id.contains(filter)) {
+			if (!search.isEmpty() && !name.getString().toLowerCase(Locale.ROOT).contains(search) && !id.contains(search)) {
 				continue;
 			}
-			boolean isSelected = this.config.biomes.contains(biome);
+			boolean isSelected = this.target.contains(biome);
 			CycleButton<Boolean> toggle = CycleButton.onOffBuilder(isSelected)
 				.displayOnlyValue()
 				.create(0, 0, 60, 20, name, (button, value) -> {
 					if (value) {
-						this.config.biomes.add(biome);
+						if (this.maximum == 1) {
+							this.target.clear();
+						}
+						this.target.add(biome);
 					} else {
-						this.config.biomes.remove(biome);
+						this.target.remove(biome);
 					}
 					this.refreshRows();
 				});
-			// Keep at least one biome.
-			toggle.active = !(isSelected && this.config.biomes.size() == 1);
+			toggle.active = isSelected
+				? this.target.size() > this.minimum
+				: this.maximum == 1 || this.target.size() < this.maximum;
 			Component label = isSelected ? name.copy().withStyle(ChatFormatting.GREEN) : name;
 			(isSelected ? selected : others).add(RowList.row(this.font, label, toggle));
 		}
