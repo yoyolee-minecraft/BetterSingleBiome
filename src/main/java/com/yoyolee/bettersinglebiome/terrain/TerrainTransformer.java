@@ -46,7 +46,9 @@ public final class TerrainTransformer {
 
 	public static NoiseGeneratorSettings transform(final NoiseGeneratorSettings base, final SingleBiomeConfig config) {
 		Map<ResourceKey<DensityFunction>, DensityFunction> replacements = new HashMap<>();
-		resolveRegion(config).ifPresent(region -> addTerrainReplacements(base.noiseRouter(), region, replacements));
+		resolveRegion(config).ifPresent(region -> addTerrainReplacements(
+			base.noiseRouter(), region, resolveWeirdnessRegion(config).orElse(region), replacements
+		));
 		if (!config.noiseCaves()) {
 			replacements.put(NoiseRouterData.NOODLE, DensityFunctions.constant(NO_CAVE));
 		}
@@ -122,8 +124,18 @@ public final class TerrainTransformer {
 		};
 	}
 
+	/**
+	 * Region for the raw weirdness that the factor and jaggedness splines read. Rivers are carved only
+	 * through peaks and valleys, so this one keeps the valley band: weirdness then crosses zero as
+	 * gradually as in vanilla instead of being squeezed across the removed band.
+	 */
+	public static Optional<ClimateRegion> resolveWeirdnessRegion(final SingleBiomeConfig config) {
+		return config.terrain() == SingleBiomeConfig.TerrainMode.BIOME ? ClimateRegion.forBiomes(config.terrainBiomes()) : resolveRegion(config);
+	}
+
 	private static void addTerrainReplacements(
-		final NoiseRouter router, final ClimateRegion region, final Map<ResourceKey<DensityFunction>, DensityFunction> replacements
+		final NoiseRouter router, final ClimateRegion region, final ClimateRegion weirdnessRegion,
+		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements
 	) {
 		Optional<ResourceKey<DensityFunction>> continentsKey = referencedKey(router.continents());
 		Optional<ResourceKey<DensityFunction>> erosionKey = referencedKey(router.erosion());
@@ -135,14 +147,16 @@ public final class TerrainTransformer {
 		DensityFunction c = router.continents();
 		DensityFunction e = router.erosion();
 		DensityFunction w = router.ridges();
-		for (ClimateAxis axis : ClimateAxis.values()) {
-			ResourceKey<DensityFunction> key = switch (axis) {
-				case CONTINENTALNESS -> continentsKey.get();
-				case EROSION -> erosionKey.get();
-				case WEIRDNESS -> ridgesKey.get();
-			};
-			replacements.put(key, DensityFunctions.cache(new ClimateProjectionFunction(c, e, w, region, axis)));
+		for (ClimateAxis axis : List.of(ClimateAxis.CONTINENTALNESS, ClimateAxis.EROSION, ClimateAxis.WEIRDNESS)) {
+			ResourceKey<DensityFunction> key = axis == ClimateAxis.CONTINENTALNESS ? continentsKey.get()
+				: axis == ClimateAxis.EROSION ? erosionKey.get()
+				: ridgesKey.get();
+			ClimateRegion axisRegion = axis == ClimateAxis.WEIRDNESS ? weirdnessRegion : region;
+			replacements.put(key, DensityFunctions.cache(new ClimateProjectionFunction(c, e, w, axisRegion, axis)));
 		}
+		// Peaks and valleys get their own projection (see ClimateRegion#project): continuous, and never
+		// inside the valley band that "rivers and coasts" removes.
+		replacements.put(NoiseRouterData.RIDGES_FOLDED, DensityFunctions.cache(new ClimateProjectionFunction(c, e, w, region, ClimateAxis.RIDGES_FOLDED)));
 	}
 
 	private static Optional<ResourceKey<DensityFunction>> referencedKey(final DensityFunction function) {

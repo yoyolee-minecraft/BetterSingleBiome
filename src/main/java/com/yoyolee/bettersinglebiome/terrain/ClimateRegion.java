@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.data.worldgen.TerrainProvider;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
@@ -196,35 +197,47 @@ public final class ClimateRegion {
 		return min + (Mth.clamp(value, -1.0F, 1.0F) + 1.0F) * 0.5F * (max - min);
 	}
 
-	/** Maps raw climate noise values to a point inside this region and returns one coordinate of it. */
+	/**
+	 * Maps raw climate noise values to a point inside this region and returns one coordinate of it.
+	 *
+	 * <p>Points inside a box are kept as they are. Points in a gap between boxes get an inverse distance
+	 * weighted average of their projections onto the boxes. A plain nearest-box projection jumps where
+	 * two boxes are equally far away, and such jumps show up as straight cliff walls; the weighted
+	 * average changes continuously, over a width that grows with the gap.
+	 *
+	 * <p>Weirdness has two roles. Its sign picks smooth or shattered terrain in the factor and
+	 * jaggedness splines, so {@link ClimateAxis#WEIRDNESS} must pass through zero smoothly. Folded into
+	 * peaks and valleys it decides where rivers are carved, so {@link ClimateAxis#RIDGES_FOLDED} is the
+	 * weighted average of the folded projections. Every projection lies outside the excluded valley
+	 * band, so that average never reaches a river valley either.
+	 */
 	public float project(final float continentalness, final float erosion, final float weirdness, final ClimateAxis axis) {
 		float c = stretch(continentalness, this.bounds.minC(), this.bounds.maxC());
 		float e = stretch(erosion, this.bounds.minE(), this.bounds.maxE());
 		float w = stretch(weirdness, this.bounds.minW(), this.bounds.maxW());
-		float bestDistance = Float.POSITIVE_INFINITY;
-		float bestC = c, bestE = e, bestW = w;
 		float[] data = this.boxData;
+		double sumWeight = 0.0;
+		double sumValue = 0.0;
 		for (int i = 0; i < data.length; i += 6) {
 			float pc = Mth.clamp(c, data[i], data[i + 1]);
 			float pe = Mth.clamp(e, data[i + 2], data[i + 3]);
 			float pw = Mth.clamp(w, data[i + 4], data[i + 5]);
-			float dc = pc - c, de = pe - e, dw = pw - w;
-			float distance = dc * dc + de * de + dw * dw;
-			if (distance < bestDistance) {
-				bestDistance = distance;
-				bestC = pc;
-				bestE = pe;
-				bestW = pw;
-				if (distance == 0.0F) {
-					break;
-				}
+			float distance = (pc - c) * (pc - c) + (pe - e) * (pe - e) + (pw - w) * (pw - w);
+			float value = switch (axis) {
+				case CONTINENTALNESS -> pc;
+				case EROSION -> pe;
+				case WEIRDNESS -> pw;
+				case RIDGES_FOLDED -> TerrainProvider.peaksAndValleys(pw);
+			};
+			if (distance == 0.0F) {
+				// Inside a box: the point itself (for peaks and valleys, its folded value).
+				return value;
 			}
+			double weight = 1.0 / (distance * (double) distance);
+			sumWeight += weight;
+			sumValue += weight * value;
 		}
-		return switch (axis) {
-			case CONTINENTALNESS -> bestC;
-			case EROSION -> bestE;
-			case WEIRDNESS -> bestW;
-		};
+		return (float) (sumValue / sumWeight);
 	}
 
 	@Override

@@ -389,4 +389,45 @@ public class SingleBiomeGameTests {
 			"Multi biome config changed after round trip");
 		helper.succeed();
 	}
+
+	/**
+	 * The terrain climate values must change continuously. Jumps between neighbouring columns showed up
+	 * as straight cliff walls in 0.2.0. Raw vanilla noise moves weirdness by at most ~0.09 per 4 blocks.
+	 */
+	@GameTest
+	public void terrainHasNoSeams(final GameTestHelper helper) {
+		for (ResourceKey<Biome> key : List.of(Biomes.PLAINS, Biomes.FOREST, Biomes.DESERT)) {
+			SingleBiomeConfig config = config(helper, key).build();
+			com.yoyolee.bettersinglebiome.terrain.ClimateRegion region = com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.resolveRegion(config).orElseThrow();
+			com.yoyolee.bettersinglebiome.terrain.ClimateRegion weirdness = com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.resolveWeirdnessRegion(config).orElseThrow();
+			NoiseGeneratorSettings base = registries(helper).lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+			RandomState randomState = RandomState.create(registries(helper).lookupOrThrow(Registries.NOISE), SEED, base);
+			float[] max = new float[4];
+			float[] previous = null;
+			for (int row = 0; row < 20; row++) {
+				previous = null;
+				for (int x = 0; x < 2400; x += 4) {
+					int z = row * 211;
+					float c = randomState.sampleBlockValueUncached(base.noiseRouter().continents(), x, 0, z);
+					float e = randomState.sampleBlockValueUncached(base.noiseRouter().erosion(), x, 0, z);
+					float w = randomState.sampleBlockValueUncached(base.noiseRouter().ridges(), x, 0, z);
+					float[] values = {
+						region.project(c, e, w, com.yoyolee.bettersinglebiome.terrain.ClimateAxis.CONTINENTALNESS),
+						region.project(c, e, w, com.yoyolee.bettersinglebiome.terrain.ClimateAxis.EROSION),
+						weirdness.project(c, e, w, com.yoyolee.bettersinglebiome.terrain.ClimateAxis.WEIRDNESS),
+						region.project(c, e, w, com.yoyolee.bettersinglebiome.terrain.ClimateAxis.RIDGES_FOLDED)
+					};
+					if (previous != null) {
+						for (int i = 0; i < 4; i++) {
+							max[i] = Math.max(max[i], Math.abs(values[i] - previous[i]));
+						}
+					}
+					previous = values;
+				}
+			}
+			check(helper, max[0] < 0.1F && max[1] < 0.15F && max[2] < 0.2F && max[3] < 0.35F,
+				key.identifier().getPath() + " terrain jumps: c=" + max[0] + " e=" + max[1] + " w=" + max[2] + " pv=" + max[3]);
+		}
+		helper.succeed();
+	}
 }

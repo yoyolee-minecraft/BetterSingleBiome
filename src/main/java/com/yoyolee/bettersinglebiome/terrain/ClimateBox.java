@@ -37,6 +37,7 @@ public record ClimateBox(float minC, float maxC, float minE, float maxE, float m
 			case CONTINENTALNESS -> this.minC;
 			case EROSION -> this.minE;
 			case WEIRDNESS -> this.minW;
+			case RIDGES_FOLDED -> -1.0F;
 		};
 	}
 
@@ -45,6 +46,7 @@ public record ClimateBox(float minC, float maxC, float minE, float maxE, float m
 			case CONTINENTALNESS -> this.maxC;
 			case EROSION -> this.maxE;
 			case WEIRDNESS -> this.maxW;
+			case RIDGES_FOLDED -> 1.0F;
 		};
 	}
 
