@@ -136,5 +136,8 @@
 	"bettersinglebiome.continent.tooltip": "以出生點為中心的一塊大陸。海洋包圍：超過半徑後地形逐漸沉入海中。虛空包圍：邊緣之外什麼都沒有（沒有海水，也沒有結構）。",
 	"bettersinglebiome.continent.radius": "大陸半徑",
 	"bettersinglebiome.continent.falloff": "海岸寬度",
-	"bettersinglebiome.blocks_count": "%s 格"
+	"bettersinglebiome.blocks_count": "%s 格",
+	"bettersinglebiome.structures.spacing": "生成間距",
+	"bettersinglebiome.structures.spacing_help": "同種結構之間的距離。×0.5 代表間距減半（數量約為四倍），×2 代表間距加倍。要塞會改為調整環狀分布的距離。",
+	"bettersinglebiome.structures.spacing_all": "所有結構"
 }

@@ -81,6 +81,34 @@ public final class GenerationFilters {
 		return new BiomeGenerationSettings(carvers, features);
 	}
 
+	/**
+	 * The structure set with its spacing scaled: below 1 structures are closer together (more of them),
+	 * above 1 further apart. Strongholds keep their count and move their rings closer or further out.
+	 */
+	public static Holder<StructureSet> withSpacing(final Holder<StructureSet> set, final float multiplier) {
+		if (multiplier == 1.0F) {
+			return set;
+		}
+		net.minecraft.world.level.levelgen.structure.placement.StructurePlacement placement = set.value().placement();
+		net.minecraft.world.level.levelgen.structure.placement.StructurePlacement scaled;
+		if (placement instanceof net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement spread) {
+			int spacing = Math.max(1, Math.round(spread.spacing() * multiplier));
+			int separation = Math.max(0, Math.min(spacing - 1, Math.round(spread.separation() * multiplier)));
+			scaled = new net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement(
+				spread.locateOffset(), spread.frequencyReductionMethod(), spread.frequency(), spread.salt(), spread.exclusionZone(),
+				spacing, separation, spread.spreadType()
+			);
+		} else if (placement instanceof net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement rings) {
+			scaled = new net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement(
+				rings.locateOffset(), rings.frequencyReductionMethod(), rings.frequency(), rings.salt(), rings.exclusionZone(),
+				Math.max(1, Math.round(rings.distance() * multiplier)), rings.spread(), rings.count(), rings.preferredBiomes()
+			);
+		} else {
+			return set;
+		}
+		return Holder.direct(new StructureSet(set.value().structures(), scaled));
+	}
+
 	/** Structure sets that can produce at least one allowed structure in this world. */
 	public static ChunkGeneratorStructureState createStructureState(
 		final ChunkGenerator generator,
@@ -91,7 +119,7 @@ public final class GenerationFilters {
 	) {
 		List<Holder<StructureSet>> sets = structureSets.listElements()
 			.filter(set -> set.value().structures().stream().anyMatch(entry -> config.allowsStructure(entry.structure())))
-			.<Holder<StructureSet>>map(set -> set)
+			.<Holder<StructureSet>>map(set -> withSpacing(set, config.spacingFor(set)))
 			.toList();
 		ChunkPos origin = generator.getOrigin(randomState);
 		return new ChunkGeneratorStructureState(randomState, generator.getBiomeSource(), seed, origin, seed, sets);

@@ -21,11 +21,45 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 public class StructureListScreen extends SearchableListScreen {
 	private final SingleBiomeConfig.Builder config;
 	private final Registry<Structure> structures;
+	private final Registry<net.minecraft.world.level.levelgen.structure.StructureSet> structureSets;
 
-	public StructureListScreen(final Screen parent, final SingleBiomeConfig.Builder config, final Registry<Structure> structures) {
+	public StructureListScreen(
+		final Screen parent, final SingleBiomeConfig.Builder config, final Registry<Structure> structures,
+		final Registry<net.minecraft.world.level.levelgen.structure.StructureSet> structureSets
+	) {
 		super(parent, Component.translatable("bettersinglebiome.structures.title"));
 		this.config = config;
 		this.structures = structures;
+		this.structureSets = structureSets;
+	}
+
+	private static RangeSlider spacingSlider(final float value, final java.util.function.DoubleConsumer setter) {
+		return new RangeSlider(80, Component.empty(), 0.25F, 4.0F, value, () -> 0.25, () -> 4.0, setter) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.literal(String.format(java.util.Locale.ROOT, "×%.2f", this.currentValue())));
+			}
+		};
+	}
+
+	/** Spacing sliders: one for everything, one per structure set that can generate in this world. */
+	private void addSpacingRows(final List<RowList.Row> rows, final SingleBiomeConfig snapshot, final String filter) {
+		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.structures.spacing")));
+		rows.addAll(RowList.message(this.font, Component.translatable("bettersinglebiome.structures.spacing_help").withStyle(ChatFormatting.GRAY)));
+		RangeSlider global = spacingSlider(this.config.structureSpacing, value -> this.config.structureSpacing = (float) value);
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.structures.spacing_all"), global));
+		this.structureSets.listElements()
+			.filter(set -> set.value().structures().stream().anyMatch(entry -> snapshot.allowsStructure(entry.structure())))
+			.sorted(Comparator.comparing(set -> set.key().identifier().toString()))
+			.forEach(set -> {
+				Identifier id = set.key().identifier();
+				if (!filter.isEmpty() && !id.toString().contains(filter)) {
+					return;
+				}
+				float value = this.config.structureSetSpacing.getOrDefault(id, this.config.structureSpacing);
+				RangeSlider slider = spacingSlider(value, v -> this.config.structureSetSpacing.put(id, (float) v));
+				rows.add(RowList.row(this.font, Component.literal("  " + FeatureListScreen.shortId(id)), slider));
+			});
 	}
 
 
@@ -68,6 +102,7 @@ public class StructureListScreen extends SearchableListScreen {
 				(isNative ? natives : others).add(RowList.row(this.font, label, toggle));
 			});
 		List<RowList.Row> rows = new ArrayList<>();
+		this.addSpacingRows(rows, snapshot, filter);
 		if (!natives.isEmpty()) {
 			rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.structures.native")));
 			rows.addAll(natives);

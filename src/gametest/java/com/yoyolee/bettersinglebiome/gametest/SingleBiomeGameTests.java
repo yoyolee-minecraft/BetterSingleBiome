@@ -644,4 +644,30 @@ public class SingleBiomeGameTests {
 		}
 		helper.succeed();
 	}
+
+	@GameTest
+	public void structureSpacingScales(final GameTestHelper helper) {
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+		builder.structureSpacing = 0.5F;
+		builder.structureSetSpacing.put(Identifier.withDefaultNamespace("pillager_outposts"), 2.0F);
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		net.minecraft.world.level.chunk.ChunkGeneratorStructureState state =
+			generator.createState(registries(helper).lookupOrThrow(Registries.STRUCTURE_SET), randomState(helper, generator), SEED);
+		net.minecraft.core.Registry<net.minecraft.world.level.levelgen.structure.StructureSet> vanilla = registries(helper).lookupOrThrow(Registries.STRUCTURE_SET);
+		java.util.Map<String, Integer> spacing = new java.util.HashMap<>();
+		state.possibleStructureSets().forEach(set -> {
+			if (set.value().placement() instanceof net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement spread) {
+				spacing.put(set.value().structures().getFirst().structure().getRegisteredName(), spread.spacing());
+			}
+		});
+		int vanillaVillages = ((net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement)
+			vanilla.getValue(net.minecraft.resources.ResourceKey.create(Registries.STRUCTURE_SET, Identifier.withDefaultNamespace("villages"))).placement()).spacing();
+		int vanillaOutposts = ((net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement)
+			vanilla.getValue(net.minecraft.resources.ResourceKey.create(Registries.STRUCTURE_SET, Identifier.withDefaultNamespace("pillager_outposts"))).placement()).spacing();
+		check(helper, spacing.get("minecraft:village_plains") == Math.round(vanillaVillages * 0.5F), "Villages not twice as close: " + spacing);
+		check(helper, spacing.get("minecraft:pillager_outpost") == Math.round(vanillaOutposts * 2.0F), "Outpost override ignored: " + spacing);
+		check(helper, !state.getPlacementsForStructure(registries(helper).lookupOrThrow(Registries.STRUCTURE)
+			.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_PLAINS)).isEmpty(), "Villages not locatable");
+		helper.succeed();
+	}
 }

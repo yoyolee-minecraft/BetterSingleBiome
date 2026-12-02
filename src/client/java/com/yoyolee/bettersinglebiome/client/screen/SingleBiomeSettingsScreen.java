@@ -265,11 +265,13 @@ public class SingleBiomeSettingsScreen extends Screen {
 			Component.translatable("bettersinglebiome.features.button", disabledFeatureCount),
 			button -> this.minecraft.gui.setScreen(new FeatureListScreen(this, this.config, this.context))
 		).build()));
-		int structureChanges = this.config.disabledStructures.size() + this.config.forcedStructures.size();
+		int structureChanges = this.config.disabledStructures.size() + this.config.forcedStructures.size()
+			+ this.config.structureSetSpacing.size() + (this.config.structureSpacing != 1.0F ? 1 : 0);
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.structures"), Button.builder(
 			Component.translatable("bettersinglebiome.structures.button", structureChanges),
 			button -> this.minecraft.gui.setScreen(new StructureListScreen(
-				this, this.config, this.context.worldgenLoadContext().lookupOrThrow(Registries.STRUCTURE)
+				this, this.config, this.context.worldgenLoadContext().lookupOrThrow(Registries.STRUCTURE),
+				this.context.worldgenLoadContext().lookupOrThrow(Registries.STRUCTURE_SET)
 			))
 		).build()));
 

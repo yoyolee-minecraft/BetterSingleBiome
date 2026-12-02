@@ -2,3 +2,7 @@ accessWidener v2 official
 
 accessible method net/minecraft/world/level/biome/BiomeGenerationSettings <init> (Lnet/minecraft/core/HolderSet;Ljava/util/List;)V
 accessible method net/minecraft/world/level/chunk/ChunkGeneratorStructureState <init> (Lnet/minecraft/world/level/levelgen/RandomState;Lnet/minecraft/world/level/biome/BiomeSource;JLnet/minecraft/world/level/ChunkPos;JLjava/util/List;)V
+accessible method net/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement frequencyReductionMethod ()Lnet/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement$FrequencyReductionMethod;
+accessible method net/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement frequency ()F
+accessible method net/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement salt ()I
+accessible method net/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement exclusionZone ()Ljava/util/Optional;

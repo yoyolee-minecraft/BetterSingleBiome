@@ -136,5 +136,8 @@
 	"bettersinglebiome.continent.tooltip": "One continent around the spawn. Ocean around: the land slopes into the sea beyond the radius. Void around: nothing exists beyond the edge (no sea, no structures).",
 	"bettersinglebiome.continent.radius": "Continent radius",
 	"bettersinglebiome.continent.falloff": "Coast width",
-	"bettersinglebiome.blocks_count": "%s blocks"
+	"bettersinglebiome.blocks_count": "%s blocks",
+	"bettersinglebiome.structures.spacing": "Spacing",
+	"bettersinglebiome.structures.spacing_help": "Distance between structures of the same kind. ×0.5 places them twice as close (about four times as many); ×2 twice as far apart. Strongholds move their rings instead.",
+	"bettersinglebiome.structures.spacing_all": "All structures"
 }
