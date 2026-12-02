@@ -197,7 +197,8 @@ public final class BiomePicker {
 	 * Surface entries of a biome in the vanilla overworld table (cave biomes only have underground
 	 * ones), or its entries in the nether table for nether biomes.
 	 */
-	private static List<Climate.ParameterPoint> surfacePoints(final ResourceKey<Biome> biome) {
+	private static List<Climate.ParameterPoint> surfacePoints(final ResourceKey<Biome> requested) {
+		ResourceKey<Biome> biome = com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(requested);
 		List<Climate.ParameterPoint> points = surfacePoints(biome, vanillaOverworld());
 		return points.isEmpty() ? surfacePoints(biome, vanillaNether()) : points;
 	}

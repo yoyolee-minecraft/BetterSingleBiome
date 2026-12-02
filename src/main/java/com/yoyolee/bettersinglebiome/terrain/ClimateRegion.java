@@ -65,7 +65,8 @@ public final class ClimateRegion {
 	 * (nether, end and most modded biomes).
 	 */
 	public static Optional<ClimateRegion> forBiome(final ResourceKey<Biome> biome) {
-		return BIOME_REGIONS.computeIfAbsent(biome, ClimateRegion::compute);
+		// Custom biomes take the terrain of the biome they were made from.
+		return BIOME_REGIONS.computeIfAbsent(com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(biome), ClimateRegion::compute);
 	}
 
 	/** Union of the regions of several biomes; biomes without overworld data are skipped. */

@@ -171,6 +171,11 @@ public class SingleBiomeSettingsScreen extends Screen {
 		biomesButton.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.biomes.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable(this.config.biomes.size() > 1 ? "bettersinglebiome.biomes" : "bettersinglebiome.biome"), biomesButton));
 
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.custom_biomes.label"), Button.builder(
+			Component.translatable("bettersinglebiome.custom_biomes.open"),
+			button -> this.minecraft.gui.setScreen(new CustomBiomeListScreen(this, this.context))
+		).build()));
+
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.section.terrain")));
 		TerrainChoice choice = TerrainChoice.of(this.config);
 		List<TerrainChoice> choices = List.of(TerrainChoice.SAME_BIOME, TerrainChoice.OTHER_BIOME, TerrainChoice.VANILLA, TerrainChoice.CUSTOM);
@@ -643,7 +648,18 @@ public class SingleBiomeSettingsScreen extends Screen {
 		}).orElse(Component.translatable("bettersinglebiome.custom"));
 	}
 
+	/** Closes world creation and opens it again, which reloads data packs (and so custom biomes). */
+	public static void reopenWorldCreation(final net.minecraft.client.Minecraft minecraft) {
+		CreateWorldScreen.openFresh(minecraft, () -> minecraft.gui.setScreen(
+			new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(new net.minecraft.client.gui.screens.TitleScreen())
+		));
+	}
+
 	public static Component biomeName(final Optional<ResourceKey<Biome>> biome) {
+		Optional<String> custom = biome.flatMap(com.yoyolee.bettersinglebiome.custom.CustomBiomes::get).map(definition -> definition.name());
+		if (custom.isPresent()) {
+			return Component.literal(custom.get());
+		}
 		return biome.map(key -> {
 			Identifier id = key.identifier();
 			String translationKey = id.toLanguageKey("biome");

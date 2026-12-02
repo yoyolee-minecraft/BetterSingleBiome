@@ -8,7 +8,8 @@
 		"ChunkGeneratorStructureStateMixin",
 		"DedicatedServerWorldDimensionDataMixin",
 		"EnvironmentAttributeSystemMixin",
-		"NoiseBasedChunkGeneratorMixin"
+		"NoiseBasedChunkGeneratorMixin",
+		"PackRepositoryMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

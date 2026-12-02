@@ -36,7 +36,31 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 - **借用其他生態域的地形**：例如「沙漠生態域＋尖峭山峰地形」。
 - **原版地形**：和原版單一生態域相同。
 - **河流與海岸**（預設關閉）：關閉時會排除河谷和低窪海岸，陸地生態域幾乎不會有水。海洋、河流、沙灘這類生態域會自動保留水域地形。
-- **地形規模**：一般、巨大生態域、巨大化。
+- **地形規模**：一般、巨大生態域、巨大化，也可以選原版的「洞穴」與「浮空島嶼」特殊地形。
+- **地形高度倍率**：0.1 到 4 倍，調整地形起伏的幅度（0.5 倍較平坦，2 倍山更高、谷更深）。海平面不會跟著改變。
+
+### 單一大陸
+
+讓陸地只出現在出生點周圍一定半徑內，外面是海洋或虛空。可以調整半徑與邊緣過渡寬度。選「虛空」時大陸邊緣不會有水往外流，結構也不會生成在虛空區域。
+
+### 浮空島
+
+整個世界變成漂浮在虛空中的島嶼，可以用滑桿調整島嶼覆蓋率、大小、高度與厚度。出生點附近一定會有一座島。島嶼的下方是碗狀，邊緣會逐漸變薄，不會出現垂直的牆面；這個模式會關閉含水層，避免虛空裡出現懸空的水和熔岩。
+
+島嶼噪聲的做法參考了 [Aetherial Islands](https://github.com/klinbee/Aetherial-Islands)（MIT 授權，Copyright (c) 2025 Klinbee），並改成可以在設定畫面中調整數值。授權全文見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 結構頻率
+
+可以設定全部結構的間距倍率（0.1 到 8 倍，數字越小越密集），也可以在結構清單裡逐一調整每種結構。
+
+### 自訂生態域
+
+可以在設定畫面中建立自己的生態域：選一個原版生態域作為底層（地形、地物、生物、結構、音樂都沿用它），再改上自己的名稱、溫度、降雨量、是否降雨降雪，以及草、樹葉、水、天空、水下霧的顏色。建好的生態域和一般生態域一樣可以選用，也能和其他生態域混用。
+
+- 定義存在 `config/bettersinglebiome/biomes/`，模組會自動產生一個資料包到 `config/bettersinglebiome/datapacks/`，所有世界都會載入。
+- 新增或修改後要按「重新載入」重新開啟建立世界畫面，新的生態域才會出現。
+- 自訂生態域會複製底層生態域的所有標籤，所以依標籤判斷的結構、生物與地物都會和底層一樣。
+- 使用自訂生態域的世界必須一直保留這個定義；刪掉之後世界會無法載入。專用伺服器要把單人遊戲產生的整個 `config/bettersinglebiome/` 資料夾（包含 `biomes` 與 `datapacks`）複製到伺服器的同一個位置。玩家端不需要這些檔案。
 
 模組或地獄、終界的生態域沒有原版主世界分布資料，選它們時會改用原版地形，這時可以借用其他生態域的地形。
 
@@ -144,7 +168,12 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
   "disabled_structures": ["minecraft:village_desert"],
   "forced_structures": ["minecraft:pillager_outpost"],
   "block_replacements": {"minecraft:grass_block": "minecraft:snow_block"},
-  "spawn_biomes": ["minecraft:plains"]
+  "spawn_biomes": ["minecraft:plains"],
+  "terrain_height": 1.0,
+  "continent": {"radius": 1500, "falloff": 300, "outside": "ocean"},
+  "floating_islands": {"coverage": 0.4, "size": 1.0, "altitude": 100, "thickness": 48},
+  "structure_spacing": 1.0,
+  "structure_set_spacing": {"minecraft:villages": 0.5}
 }
 ```
 
@@ -159,6 +188,11 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
 | `terrain_biome` | 地形要模仿的生態域，省略時就是所有選中生態域的聯集 |
 | `custom_terrain` | 自訂三個氣候維度的範圍，只在 `terrain` 為 `custom` 時使用 |
 | `fluid` | `default`、`water`、`lava`、`none` |
+| `terrain_height` | 地形起伏倍率，0.1 到 4 |
+| `continent` | 單一大陸：`radius` 半徑、`falloff` 邊緣過渡寬度、`outside` 為 `ocean` 或 `void`。省略就沒有大陸限制 |
+| `floating_islands` | 浮空島：`coverage` 0.05 到 0.95、`size` 0.2 到 5、`altitude` 32 到 256、`thickness` 4 到 160。省略就是一般地形 |
+| `structure_spacing` | 所有結構的間距倍率，0.1 到 8 |
+| `structure_set_spacing` | 個別結構組的間距倍率 |
 | `disabled_steps` | 生成階段名稱：`raw_generation`、`lakes`、`local_modifications`、`underground_structures`、`surface_structures`、`strongholds`、`underground_ores`、`underground_decoration`、`fluid_springs`、`vegetal_decoration`、`top_layer_modification` |
 
 ## 開發

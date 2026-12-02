@@ -1,0 +1,220 @@
+package com.yoyolee.bettersinglebiome.custom;
+
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
+import com.mojang.serialization.JsonOps;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.metadata.pack.PackMetadataSection;
+import net.minecraft.tags.TagKey;
+import net.minecraft.util.InclusiveRange;
+import net.minecraft.world.level.biome.Biome;
+import org.slf4j.Logger;
+
+/**
+ * Custom biome definitions live in config/bettersinglebiome/biomes. They are turned into a data pack in
+ * config/bettersinglebiome/datapacks/custom_biomes, which every world and server loads (see
+ * PackRepositoryMixin), so the biomes are real registry entries.
+ */
+public final class CustomBiomes {
+	private static final Logger LOGGER = LogUtils.getLogger();
+	public static final String PACK_NAME = "custom_biomes";
+	private static final Map<ResourceKey<Biome>, CustomBiomeDefinition> LOADED = new ConcurrentHashMap<>();
+	private static volatile boolean loaded;
+
+	private CustomBiomes() {
+	}
+
+	public static Path root() {
+		return FabricLoader.getInstance().getConfigDir().resolve("bettersinglebiome");
+	}
+
+	public static Path definitionsDir() {
+		return root().resolve("biomes");
+	}
+
+	public static Path packsDir() {
+		return root().resolve("datapacks");
+	}
+
+	private static Path packDir() {
+		return packsDir().resolve(PACK_NAME);
+	}
+
+	/** All saved definitions, sorted by id. */
+	public static List<CustomBiomeDefinition> list() {
+		List<CustomBiomeDefinition> result = new ArrayList<>();
+		if (!Files.isDirectory(definitionsDir())) {
+			return result;
+		}
+		try (Stream<Path> files = Files.list(definitionsDir())) {
+			for (Path file : files.filter(path -> path.toString().endsWith(".json")).toList()) {
+				try {
+					JsonElement json = JsonParser.parseString(Files.readString(file));
+					CustomBiomeDefinition.CODEC.parse(JsonOps.INSTANCE, json).resultOrPartial(error -> LOGGER.warn("Bad custom biome {}: {}", file, error))
+						.ifPresent(result::add);
+				} catch (IOException | RuntimeException e) {
+					LOGGER.warn("Could not read custom biome {}", file, e);
+				}
+			}
+		} catch (IOException e) {
+			LOGGER.warn("Could not list custom biomes", e);
+		}
+		result.sort(Comparator.comparing(CustomBiomeDefinition::id));
+		return result;
+	}
+
+	private static void ensureLoaded() {
+		if (!loaded) {
+			synchronized (CustomBiomes.class) {
+				if (!loaded) {
+					LOADED.clear();
+					list().forEach(definition -> LOADED.put(definition.key(), definition));
+					loaded = true;
+				}
+			}
+		}
+	}
+
+	public static Optional<CustomBiomeDefinition> get(final ResourceKey<Biome> key) {
+		if (!key.identifier().getNamespace().equals(CustomBiomeDefinition.NAMESPACE)) {
+			return Optional.empty();
+		}
+		ensureLoaded();
+		return Optional.ofNullable(LOADED.get(key));
+	}
+
+	/** The vanilla biome a biome takes its terrain and climate from: its base for custom biomes. */
+	public static ResourceKey<Biome> terrainSource(final ResourceKey<Biome> key) {
+		return get(key).map(CustomBiomeDefinition::base).orElse(key);
+	}
+
+	public static void save(final CustomBiomeDefinition definition, final HolderLookup.Provider registries) throws IOException {
+		Files.createDirectories(definitionsDir());
+		JsonElement json = CustomBiomeDefinition.CODEC.encodeStart(JsonOps.INSTANCE, definition).getOrThrow();
+		Files.writeString(definitionsDir().resolve(definition.id() + ".json"), new GsonBuilder().setPrettyPrinting().create().toJson(json));
+		writePack(registries);
+	}
+
+	public static void delete(final String id, final HolderLookup.Provider registries) throws IOException {
+		Files.deleteIfExists(definitionsDir().resolve(id + ".json"));
+		writePack(registries);
+	}
+
+	/** Rebuilds the data pack from all definitions. */
+	public static void writePack(final HolderLookup.Provider registries) throws IOException {
+		synchronized (CustomBiomes.class) {
+			loaded = false;
+		}
+		Path pack = packDir();
+		deleteRecursively(pack);
+		List<CustomBiomeDefinition> definitions = list();
+		if (definitions.isEmpty()) {
+			return;
+		}
+		Files.createDirectories(pack);
+		RegistryOps<JsonElement> ops = registries.createSerializationContext(JsonOps.INSTANCE);
+		JsonElement meta = PackMetadataSection.SERVER_TYPE.codec().encodeStart(ops, new PackMetadataSection(
+			Component.literal("Better Single Biome custom biomes"),
+			new InclusiveRange<>(SharedConstants.getCurrentVersion().packVersion(PackType.SERVER_DATA))
+		)).getOrThrow();
+		JsonObject mcmeta = new JsonObject();
+		mcmeta.add("pack", meta);
+		write(pack.resolve("pack.mcmeta"), mcmeta);
+
+		HolderLookup.RegistryLookup<Biome> biomes = registries.lookupOrThrow(Registries.BIOME);
+		Map<TagKey<Biome>, List<String>> tags = new java.util.LinkedHashMap<>();
+		for (CustomBiomeDefinition definition : definitions) {
+			Optional<Holder.Reference<Biome>> base = biomes.get(definition.base());
+			if (base.isEmpty()) {
+				LOGGER.warn("Custom biome {} uses unknown base {}", definition.id(), definition.base());
+				continue;
+			}
+			JsonObject json = biomeJson(definition, base.get(), ops);
+			write(pack.resolve("data").resolve(CustomBiomeDefinition.NAMESPACE).resolve("worldgen/biome").resolve(definition.id() + ".json"), json);
+			// Same tags as the base biome, so structures, mobs and features that check tags treat it the same.
+			base.get().tags().forEach(tag -> tags.computeIfAbsent(tag, t -> new ArrayList<>()).add(definition.key().identifier().toString()));
+		}
+		for (Map.Entry<TagKey<Biome>, List<String>> tag : tags.entrySet()) {
+			JsonObject json = new JsonObject();
+			json.addProperty("replace", false);
+			JsonArray values = new JsonArray();
+			tag.getValue().forEach(values::add);
+			json.add("values", values);
+			write(pack.resolve("data").resolve(tag.getKey().location().getNamespace()).resolve("tags/worldgen/biome")
+				.resolve(tag.getKey().location().getPath() + ".json"), json);
+		}
+	}
+
+	/** The data pack JSON of a custom biome: the base biome as JSON with the definition applied. */
+	public static JsonObject biomeJson(final CustomBiomeDefinition definition, final Holder<Biome> base, final com.mojang.serialization.DynamicOps<JsonElement> ops) {
+		JsonObject json = Biome.DIRECT_CODEC.encodeStart(ops, base.value()).getOrThrow().getAsJsonObject();
+		apply(definition, json);
+		return json;
+	}
+
+	/** Base biome values as JSON, used to prefill the editor. */
+	public static JsonObject baseJson(final Holder<Biome> base, final com.mojang.serialization.DynamicOps<JsonElement> ops) {
+		return Biome.DIRECT_CODEC.encodeStart(ops, base.value()).getOrThrow().getAsJsonObject();
+	}
+
+	private static void apply(final CustomBiomeDefinition definition, final JsonObject json) {
+		json.addProperty("temperature", definition.temperature());
+		json.addProperty("downfall", definition.downfall());
+		json.addProperty("has_precipitation", definition.precipitation());
+		JsonObject effects = json.has("effects") ? json.getAsJsonObject("effects") : new JsonObject();
+		definition.grassColor().ifPresent(color -> {
+			effects.addProperty("grass_color", hex(color));
+			effects.remove("grass_color_modifier");
+		});
+		definition.foliageColor().ifPresent(color -> effects.addProperty("foliage_color", hex(color)));
+		definition.waterColor().ifPresent(color -> effects.addProperty("water_color", hex(color)));
+		json.add("effects", effects);
+		JsonObject attributes = json.has("attributes") ? json.getAsJsonObject("attributes") : new JsonObject();
+		definition.skyColor().ifPresent(color -> attributes.addProperty("minecraft:visual/sky_color", hex(color)));
+		definition.waterFogColor().ifPresent(color -> attributes.addProperty("minecraft:visual/water_fog_color", hex(color)));
+		json.add("attributes", attributes);
+	}
+
+	public static String hex(final int color) {
+		return String.format(Locale.ROOT, "#%06x", color & 0xFFFFFF);
+	}
+
+	private static void write(final Path file, final JsonElement json) throws IOException {
+		Files.createDirectories(file.getParent());
+		Files.writeString(file, new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json));
+	}
+
+	private static void deleteRecursively(final Path path) throws IOException {
+		if (!Files.exists(path)) {
+			return;
+		}
+		try (Stream<Path> walk = Files.walk(path)) {
+			for (Path file : walk.sorted(Comparator.reverseOrder()).toList()) {
+				Files.delete(file);
+			}
+		}
+	}
+}

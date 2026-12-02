@@ -711,4 +711,27 @@ public class SingleBiomeGameTests {
 		}
 		helper.succeed();
 	}
+
+	@GameTest
+	public void customBiomeJsonDecodes(final GameTestHelper helper) {
+		RegistryOps<JsonElement> ops = registries(helper).createSerializationContext(JsonOps.INSTANCE);
+		Holder<Biome> base = registries(helper).lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition definition = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
+			"frost_plains", "Frost Plains", Biomes.PLAINS, -0.3F, 0.2F, true,
+			Optional.of(0x4f8f3a), Optional.of(0x335522), Optional.of(0x112288), Optional.of(0xaabbcc), Optional.of(0x050533)
+		);
+		com.google.gson.JsonObject json = com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(definition, base, ops);
+		// The written JSON must load as a biome, and every value must survive a round trip (an ignored field would vanish).
+		Biome decoded = Biome.DIRECT_CODEC.parse(ops, json).getOrThrow(message -> helper.assertionException(net.minecraft.network.chat.Component.literal(message)));
+		com.google.gson.JsonObject again = Biome.DIRECT_CODEC.encodeStart(ops, decoded).getOrThrow().getAsJsonObject();
+		check(helper, Math.abs(again.get("temperature").getAsFloat() + 0.3F) < 1e-6, "temperature lost: " + again.get("temperature"));
+		check(helper, again.getAsJsonObject("effects").equals(json.getAsJsonObject("effects")), "effects changed: " + json.get("effects") + " -> " + again.get("effects"));
+		check(helper, again.getAsJsonObject("attributes").equals(json.getAsJsonObject("attributes")), "attributes changed: " + json.get("attributes") + " -> " + again.get("attributes"));
+		check(helper, again.getAsJsonObject("effects").get("grass_color").getAsString().equals("#4f8f3a"), "grass colour " + again.get("effects"));
+		check(helper, again.getAsJsonObject("attributes").has("minecraft:visual/sky_color"), "sky colour " + again.get("attributes"));
+		// Features and spawns come from the base biome.
+		check(helper, again.get("features").equals(Biome.DIRECT_CODEC.encodeStart(ops, base.value()).getOrThrow().getAsJsonObject().get("features")), "features differ from base");
+		check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(Biomes.DESERT) == Biomes.DESERT, "vanilla biome should be its own terrain source");
+		helper.succeed();
+	}
 }
