@@ -653,6 +653,11 @@ public class SingleBiomeSettingsScreen extends Screen {
 		}).orElse(Component.translatable("bettersinglebiome.custom"));
 	}
 
+	/** The world creation context this screen edits (also used by the client game tests). */
+	public WorldCreationContext worldContext() {
+		return this.context;
+	}
+
 	/** Closes world creation and opens it again, which reloads data packs (and so custom biomes). */
 	public static void reopenWorldCreation(final net.minecraft.client.Minecraft minecraft) {
 		CreateWorldScreen.openFresh(minecraft, () -> minecraft.gui.setScreen(

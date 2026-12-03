@@ -60,6 +60,26 @@ public class SingleBiomeClientGameTest implements FabricClientGameTest {
 		context.waitForScreen(SingleBiomeSettingsScreen.class);
 		context.takeScreenshot("bettersinglebiome_settings");
 
+		// Custom biome editor and colour picker.
+		java.util.concurrent.atomic.AtomicReference<net.minecraft.client.gui.screens.Screen> settingsScreen = new java.util.concurrent.atomic.AtomicReference<>();
+		context.runOnClient(minecraft -> {
+			settingsScreen.set(minecraft.gui.screen());
+			net.minecraft.client.gui.screens.worldselection.WorldCreationContext worldContext =
+				((SingleBiomeSettingsScreen) minecraft.gui.screen()).worldContext();
+			minecraft.gui.setScreen(new com.yoyolee.bettersinglebiome.client.screen.CustomBiomeEditScreen(minecraft.gui.screen(), worldContext, null));
+		});
+		context.waitForScreen(com.yoyolee.bettersinglebiome.client.screen.CustomBiomeEditScreen.class);
+		context.takeScreenshot("bettersinglebiome_custom_biome");
+		context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(minecraft.gui.screen().width / 2.0, minecraft.gui.screen().height / 2.0, 0, -12));
+		context.waitTicks(2);
+		context.takeScreenshot("bettersinglebiome_custom_biome_scrolled");
+		context.runOnClient(minecraft -> minecraft.gui.setScreen(new com.yoyolee.bettersinglebiome.client.screen.ColorPickerScreen(
+			minecraft.gui.screen(), net.minecraft.network.chat.Component.translatable("bettersinglebiome.custom_biomes.color.grass"), 0x91BD59, color -> {})));
+		context.waitForScreen(com.yoyolee.bettersinglebiome.client.screen.ColorPickerScreen.class);
+		context.takeScreenshot("bettersinglebiome_color_picker");
+		context.runOnClient(minecraft -> minecraft.gui.setScreen(settingsScreen.get()));
+		context.waitForScreen(SingleBiomeSettingsScreen.class);
+
 		context.clickScreenButton("bettersinglebiome.features.button");
 		context.waitForScreen(FeatureListScreen.class);
 		context.takeScreenshot("bettersinglebiome_features");

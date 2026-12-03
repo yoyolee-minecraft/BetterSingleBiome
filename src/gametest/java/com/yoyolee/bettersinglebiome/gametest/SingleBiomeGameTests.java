@@ -719,12 +719,19 @@ public class SingleBiomeGameTests {
 	@GameTest
 	public void customBiomeJsonDecodes(final GameTestHelper helper) {
 		RegistryOps<JsonElement> ops = registries(helper).createSerializationContext(JsonOps.INSTANCE);
-		Holder<Biome> base = registries(helper).lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+		var biomes = registries(helper).lookupOrThrow(Registries.BIOME);
+		Holder<Biome> base = biomes.getOrThrow(Biomes.PLAINS);
+		java.util.function.Function<ResourceKey<Biome>, Optional<com.google.gson.JsonObject>> other =
+			key -> biomes.get(key).map(holder -> com.yoyolee.bettersinglebiome.custom.CustomBiomes.baseJson(holder, ops));
+		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors colors = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors(
+			Optional.of(0x4f8f3a), Optional.of(0x335522), Optional.of(0x887744), Optional.of(0x112288), Optional.of(0xaabbcc), Optional.of(0x99aacc), Optional.of(0x050533));
+		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects effects = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects(
+			Optional.of(com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.GrassModifier.SWAMP), Optional.of(true),
+			Optional.of(new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Particles(Optional.of(Identifier.withDefaultNamespace("cherry_leaves")), 0.02F)),
+			Optional.of(Biomes.CHERRY_GROVE), Optional.of(Biomes.MUSHROOM_FIELDS), false);
 		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition definition = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
-			"frost_plains", "Frost Plains", Biomes.PLAINS, -0.3F, 0.2F, true,
-			Optional.of(0x4f8f3a), Optional.of(0x335522), Optional.of(0x112288), Optional.of(0xaabbcc), Optional.of(0x050533)
-		);
-		com.google.gson.JsonObject json = com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(definition, base, ops);
+			"frost_plains", "Frost Plains", Biomes.PLAINS, -0.3F, 0.2F, true, colors, effects);
+		com.google.gson.JsonObject json = com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(definition, base, other, ops);
 		// The written JSON must load as a biome, and every value must survive a round trip (an ignored field would vanish).
 		Biome decoded = Biome.DIRECT_CODEC.parse(ops, json).getOrThrow(message -> helper.assertionException(net.minecraft.network.chat.Component.literal(message)));
 		com.google.gson.JsonObject again = Biome.DIRECT_CODEC.encodeStart(ops, decoded).getOrThrow().getAsJsonObject();
@@ -732,9 +739,47 @@ public class SingleBiomeGameTests {
 		check(helper, again.getAsJsonObject("effects").equals(json.getAsJsonObject("effects")), "effects changed: " + json.get("effects") + " -> " + again.get("effects"));
 		check(helper, again.getAsJsonObject("attributes").equals(json.getAsJsonObject("attributes")), "attributes changed: " + json.get("attributes") + " -> " + again.get("attributes"));
 		check(helper, again.getAsJsonObject("effects").get("grass_color").getAsString().equals("#4f8f3a"), "grass colour " + again.get("effects"));
-		check(helper, again.getAsJsonObject("attributes").has("minecraft:visual/sky_color"), "sky colour " + again.get("attributes"));
-		// Features and spawns come from the base biome.
+		check(helper, "swamp".equals(again.getAsJsonObject("effects").get("grass_color_modifier").getAsString()), "grass tint " + again.get("effects"));
+		check(helper, again.has("temperature_modifier") && again.get("temperature_modifier").getAsString().equals("frozen"), "frozen lost");
+		var attributes = again.getAsJsonObject("attributes");
+		for (String key : List.of("minecraft:visual/sky_color", "minecraft:visual/fog_color", "minecraft:visual/water_fog_color", "minecraft:visual/ambient_particles")) {
+			check(helper, attributes.has(key), key + " missing: " + attributes);
+		}
+		check(helper, attributes.get("minecraft:audio/background_music").toString().contains("cherry_grove"), "music not borrowed: " + attributes.get("minecraft:audio/background_music"));
+		net.minecraft.world.level.biome.MobSpawnSettings spawns = decoded.getAttributes()
+			.applyModifier(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS, net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+		check(helper, spawns.getMobsToSpawn(net.minecraft.world.entity.MobCategory.CREATURE).unwrap().stream()
+			.anyMatch(spawn -> net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(spawn.value().type()).getPath().equals("mooshroom")), "mobs not borrowed from mushroom fields");
+		// Features come from the base biome.
 		check(helper, again.get("features").equals(Biome.DIRECT_CODEC.encodeStart(ops, base.value()).getOrThrow().getAsJsonObject().get("features")), "features differ from base");
+
+		// No hostile mobs: the monster list is empty while other categories stay.
+		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition peaceful = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
+			"peaceful", "Peaceful", Biomes.PLAINS, 0.8F, 0.4F, true, com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors.NONE,
+			new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), true));
+		Biome peacefulBiome = Biome.DIRECT_CODEC.parse(ops, com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(peaceful, base, other, ops)).getOrThrow();
+		net.minecraft.world.level.biome.MobSpawnSettings peacefulSpawns = peacefulBiome.getAttributes()
+			.applyModifier(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS, net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+		check(helper, peacefulSpawns.getMobsToSpawn(net.minecraft.world.entity.MobCategory.MONSTER).isEmpty(), "monsters still spawn");
+		check(helper, !peacefulSpawns.getMobsToSpawn(net.minecraft.world.entity.MobCategory.CREATURE).isEmpty(), "animals were removed too");
+
+		// Every particle the editor offers must load (an invalid one would break the whole data pack).
+		for (Identifier particle : com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.AMBIENT_PARTICLES) {
+			com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition withParticle = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
+				"p", "p", Biomes.PLAINS, 0.8F, 0.4F, true, com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors.NONE,
+				new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects(Optional.empty(), Optional.empty(),
+					Optional.of(new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Particles(Optional.of(particle), 0.01F)), Optional.empty(), Optional.empty(), false));
+			var result = Biome.DIRECT_CODEC.parse(ops, com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(withParticle, base, other, ops));
+			check(helper, result.isSuccess(), "Particle " + particle + " does not load: " + result.error().map(Object::toString).orElse(""));
+		}
+
+		// Definitions saved by 0.5.0 (flat colour fields, no effects) still load.
+		com.google.gson.JsonObject old = com.google.gson.JsonParser.parseString(
+			"{\"id\":\"old\",\"name\":\"Old\",\"base\":\"minecraft:desert\",\"temperature\":2.0,\"downfall\":0.0,\"precipitation\":false,\"grass_color\":5214010,\"sky_color\":11189196}"
+		).getAsJsonObject();
+		var oldDefinition = com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.CODEC.parse(JsonOps.INSTANCE, old).getOrThrow();
+		check(helper, oldDefinition.colors().grass().equals(Optional.of(5214010)) && oldDefinition.colors().sky().isPresent()
+			&& oldDefinition.effects().equals(com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects.NONE), "old definition: " + oldDefinition);
 		check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(Biomes.DESERT) == Biomes.DESERT, "vanilla biome should be its own terrain source");
 		helper.succeed();
 	}

@@ -32,6 +32,8 @@ public final class ClimateRegion {
 	private final List<ClimateBox> boxes;
 	private final float[] boxData;
 	private final ClimateBox bounds;
+	/** The density function compiler keys maps by functions, so the hash is asked for very often. */
+	private final int hash;
 
 	public ClimateRegion(final List<ClimateBox> boxes) {
 		if (boxes.isEmpty()) {
@@ -58,6 +60,7 @@ public final class ClimateRegion {
 			maxW = Math.max(maxW, box.maxW());
 		}
 		this.bounds = new ClimateBox(minC, maxC, minE, maxE, minW, maxW);
+		this.hash = this.boxes.hashCode();
 	}
 
 	/**
@@ -243,12 +246,12 @@ public final class ClimateRegion {
 
 	@Override
 	public boolean equals(final Object o) {
-		return this == o || o instanceof ClimateRegion other && this.boxes.equals(other.boxes);
+		return this == o || o instanceof ClimateRegion other && this.hash == other.hash && this.boxes.equals(other.boxes);
 	}
 
 	@Override
 	public int hashCode() {
-		return this.boxes.hashCode();
+		return this.hash;
 	}
 
 	@Override

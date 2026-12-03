@@ -163,6 +163,39 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 		return settings == null ? original : settings.materialRule().value();
 	}
 
+	/** The carver settings when every biome of this world has the same carvers, see below. */
+	@Unique
+	private volatile java.util.@Nullable Optional<net.minecraft.world.level.biome.BiomeGenerationSettings> bettersinglebiome$sharedCarvers;
+
+	/**
+	 * Vanilla looks up the biome of each of the 17x17 chunks around a chunk, only to read its carvers.
+	 * When all biomes of the world carry the same carvers (all vanilla overworld biomes do), the answer
+	 * is known without sampling the climate 289 times per chunk.
+	 */
+	@Inject(method = "getBiomeGenerationSettingsForCarver", at = @At("HEAD"), cancellable = true, require = 0, expect = 1)
+	private void bettersinglebiome$sharedCarvers(
+		final net.minecraft.world.level.biome.BiomeResolver resolver, final net.minecraft.world.level.ChunkPos pos,
+		final CallbackInfoReturnable<net.minecraft.world.level.biome.BiomeGenerationSettings> cir
+	) {
+		if (this.bettersinglebiome$config == null) {
+			return;
+		}
+		java.util.Optional<net.minecraft.world.level.biome.BiomeGenerationSettings> shared = this.bettersinglebiome$sharedCarvers;
+		if (shared == null) {
+			java.util.Set<java.util.List<?>> carverLists = new java.util.HashSet<>();
+			net.minecraft.world.level.biome.BiomeGenerationSettings any = null;
+			for (Holder<net.minecraft.world.level.biome.Biome> biome : this.getBiomeSource().possibleBiomes()) {
+				any = this.getBiomeGenerationSettings(biome);
+				java.util.List<Object> keys = new java.util.ArrayList<>();
+				any.getCarvers().forEach(carver -> keys.add(carver.unwrapKey().map(Object.class::cast).orElse(carver.value())));
+				carverLists.add(keys);
+			}
+			shared = carverLists.size() == 1 ? java.util.Optional.of(any) : java.util.Optional.empty();
+			this.bettersinglebiome$sharedCarvers = shared;
+		}
+		shared.ifPresent(cir::setReturnValue);
+	}
+
 	@Inject(method = "generatorSettings", at = @At("HEAD"), cancellable = true)
 	private void bettersinglebiome$generatorSettings(final CallbackInfoReturnable<Holder<NoiseGeneratorSettings>> cir) {
 		Holder<NoiseGeneratorSettings> base = this.bettersinglebiome$baseSettings;

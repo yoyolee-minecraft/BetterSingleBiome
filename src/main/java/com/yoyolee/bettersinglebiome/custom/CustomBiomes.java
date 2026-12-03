@@ -152,7 +152,7 @@ public final class CustomBiomes {
 				LOGGER.warn("Custom biome {} uses unknown base {}", definition.id(), definition.base());
 				continue;
 			}
-			JsonObject json = biomeJson(definition, base.get(), ops);
+			JsonObject json = biomeJson(definition, base.get(), key -> biomes.get(key).map(holder -> baseJson(holder, ops)), ops);
 			write(pack.resolve("data").resolve(CustomBiomeDefinition.NAMESPACE).resolve("worldgen/biome").resolve(definition.id() + ".json"), json);
 			// Same tags as the base biome, so structures, mobs and features that check tags treat it the same.
 			base.get().tags().forEach(tag -> tags.computeIfAbsent(tag, t -> new ArrayList<>()).add(definition.key().identifier().toString()));
@@ -168,10 +168,17 @@ public final class CustomBiomes {
 		}
 	}
 
-	/** The data pack JSON of a custom biome: the base biome as JSON with the definition applied. */
-	public static JsonObject biomeJson(final CustomBiomeDefinition definition, final Holder<Biome> base, final com.mojang.serialization.DynamicOps<JsonElement> ops) {
-		JsonObject json = Biome.DIRECT_CODEC.encodeStart(ops, base.value()).getOrThrow().getAsJsonObject();
-		apply(definition, json);
+	/**
+	 * The data pack JSON of a custom biome: the base biome as JSON with the definition applied.
+	 * {@code otherBiome} gives the JSON of the biomes music and mobs are borrowed from.
+	 */
+	public static JsonObject biomeJson(
+		final CustomBiomeDefinition definition, final Holder<Biome> base,
+		final java.util.function.Function<ResourceKey<Biome>, Optional<JsonObject>> otherBiome,
+		final com.mojang.serialization.DynamicOps<JsonElement> ops
+	) {
+		JsonObject json = baseJson(base, ops);
+		apply(definition, json, otherBiome);
 		return json;
 	}
 
@@ -180,22 +187,98 @@ public final class CustomBiomes {
 		return Biome.DIRECT_CODEC.encodeStart(ops, base.value()).getOrThrow().getAsJsonObject();
 	}
 
-	private static void apply(final CustomBiomeDefinition definition, final JsonObject json) {
+	private static final String SKY = "minecraft:visual/sky_color";
+	private static final String FOG = "minecraft:visual/fog_color";
+	private static final String WATER_FOG = "minecraft:visual/water_fog_color";
+	private static final String PARTICLES = "minecraft:visual/ambient_particles";
+	private static final String MUSIC = "minecraft:audio/background_music";
+	private static final String MOBS = "minecraft:gameplay/natural_mob_spawns";
+
+	private static void apply(
+		final CustomBiomeDefinition definition, final JsonObject json,
+		final java.util.function.Function<ResourceKey<Biome>, Optional<JsonObject>> otherBiome
+	) {
 		json.addProperty("temperature", definition.temperature());
 		json.addProperty("downfall", definition.downfall());
 		json.addProperty("has_precipitation", definition.precipitation());
+		CustomBiomeDefinition.Colors colors = definition.colors();
+		CustomBiomeDefinition.Effects extra = definition.effects();
+
 		JsonObject effects = json.has("effects") ? json.getAsJsonObject("effects") : new JsonObject();
-		definition.grassColor().ifPresent(color -> {
+		colors.grass().ifPresent(color -> {
 			effects.addProperty("grass_color", hex(color));
+			// A fixed grass colour replaces the base biome's tint unless a tint is chosen below.
 			effects.remove("grass_color_modifier");
 		});
-		definition.foliageColor().ifPresent(color -> effects.addProperty("foliage_color", hex(color)));
-		definition.waterColor().ifPresent(color -> effects.addProperty("water_color", hex(color)));
+		extra.grassModifier().ifPresent(modifier -> {
+			if (modifier == CustomBiomeDefinition.GrassModifier.NONE) {
+				effects.remove("grass_color_modifier");
+			} else {
+				effects.addProperty("grass_color_modifier", modifier.getSerializedName());
+			}
+		});
+		colors.foliage().ifPresent(color -> effects.addProperty("foliage_color", hex(color)));
+		colors.dryFoliage().ifPresent(color -> effects.addProperty("dry_foliage_color", hex(color)));
+		colors.water().ifPresent(color -> effects.addProperty("water_color", hex(color)));
 		json.add("effects", effects);
+
+		extra.frozen().ifPresent(frozen -> {
+			if (frozen) {
+				json.addProperty("temperature_modifier", "frozen");
+			} else {
+				json.remove("temperature_modifier");
+			}
+		});
+
 		JsonObject attributes = json.has("attributes") ? json.getAsJsonObject("attributes") : new JsonObject();
-		definition.skyColor().ifPresent(color -> attributes.addProperty("minecraft:visual/sky_color", hex(color)));
-		definition.waterFogColor().ifPresent(color -> attributes.addProperty("minecraft:visual/water_fog_color", hex(color)));
+		colors.sky().ifPresent(color -> attributes.addProperty(SKY, hex(color)));
+		colors.fog().ifPresent(color -> attributes.addProperty(FOG, hex(color)));
+		colors.waterFog().ifPresent(color -> attributes.addProperty(WATER_FOG, hex(color)));
+		extra.particles().ifPresent(particles -> {
+			attributes.remove(PARTICLES);
+			particles.type().ifPresent(type -> {
+				JsonObject particle = new JsonObject();
+				JsonObject options = new JsonObject();
+				options.addProperty("type", type.toString());
+				particle.add("particle", options);
+				particle.addProperty("probability", particles.probability());
+				JsonArray list = new JsonArray();
+				list.add(particle);
+				JsonObject attribute = new JsonObject();
+				attribute.add("argument", list);
+				attribute.addProperty("modifier", "append");
+				attributes.add(PARTICLES, attribute);
+			});
+		});
+		extra.musicFrom().flatMap(otherBiome).ifPresent(other -> copyAttribute(other, attributes, MUSIC));
+		extra.mobsFrom().flatMap(otherBiome).ifPresent(other -> copyAttribute(other, attributes, MOBS));
+		if (extra.noMonsters()) {
+			JsonObject mobs = attributes.has(MOBS) ? attributes.getAsJsonObject(MOBS) : new JsonObject();
+			if (!mobs.has("modifier")) {
+				mobs.addProperty("modifier", "overlay");
+			}
+			JsonObject argument = mobs.has("argument") ? mobs.getAsJsonObject("argument") : new JsonObject();
+			if (!argument.has("spawn_costs")) {
+				argument.add("spawn_costs", new JsonObject());
+			}
+			JsonObject categories = argument.has("spawns_by_category") ? argument.getAsJsonObject("spawns_by_category") : new JsonObject();
+			// An empty list replaces the category, as vanilla's deep dark does.
+			categories.add("monster", new JsonArray());
+			argument.add("spawns_by_category", categories);
+			mobs.add("argument", argument);
+			attributes.add(MOBS, mobs);
+		}
 		json.add("attributes", attributes);
+	}
+
+	/** Copies one attribute of another biome; when that biome has none, the base biome's is removed too. */
+	private static void copyAttribute(final JsonObject otherBiome, final JsonObject attributes, final String attribute) {
+		JsonObject otherAttributes = otherBiome.has("attributes") ? otherBiome.getAsJsonObject("attributes") : new JsonObject();
+		if (otherAttributes.has(attribute)) {
+			attributes.add(attribute, otherAttributes.get(attribute).deepCopy());
+		} else {
+			attributes.remove(attribute);
+		}
 	}
 
 	public static String hex(final int color) {
