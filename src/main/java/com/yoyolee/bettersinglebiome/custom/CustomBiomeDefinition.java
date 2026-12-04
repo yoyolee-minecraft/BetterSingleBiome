@@ -13,7 +13,7 @@ import net.minecraft.world.level.biome.Biome;
 
 /**
  * A biome made in the editor: a copy of {@code base} (terrain, features, structures, and unless changed
- * here its mobs and music) with a new name, colours, climate and effects. Every optional value that is
+ * here its mobs and music) with a new name, colours, climate, effects and feature changes. Every optional value that is
  * empty means "same as the base biome".
  */
 public record CustomBiomeDefinition(
@@ -24,7 +24,8 @@ public record CustomBiomeDefinition(
 	float downfall,
 	boolean precipitation,
 	Colors colors,
-	Effects effects
+	Effects effects,
+	FeatureChanges features
 ) {
 	public static final String NAMESPACE = "bettersinglebiome_custom";
 
@@ -44,12 +45,18 @@ public record CustomBiomeDefinition(
 		Codec.BOOL.fieldOf("precipitation").forGetter(CustomBiomeDefinition::precipitation),
 		// Flat fields, so definitions saved by 0.5.0 still load.
 		Colors.MAP_CODEC.forGetter(CustomBiomeDefinition::colors),
-		Effects.MAP_CODEC.forGetter(CustomBiomeDefinition::effects)
+		Effects.MAP_CODEC.forGetter(CustomBiomeDefinition::effects),
+		FeatureChanges.CODEC.optionalFieldOf("features", FeatureChanges.NONE).forGetter(CustomBiomeDefinition::features)
 	).apply(i, CustomBiomeDefinition::new));
 
 	/** Lower case letters, digits and underscores, as Minecraft ids require. */
 	public static boolean isValidId(final String id) {
 		return !id.isEmpty() && id.length() <= 48 && id.chars().allMatch(c -> c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_');
+	}
+
+	/** Id of the n-th custom feature in the generated data pack. */
+	public Identifier customFeatureId(final int index) {
+		return Identifier.fromNamespaceAndPath(NAMESPACE, this.id + "/feature_" + String.format(java.util.Locale.ROOT, "%03d", index));
 	}
 
 	public ResourceKey<Biome> key() {

@@ -788,7 +788,7 @@ public class SingleBiomeGameTests {
 			Optional.of(new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Particles(Optional.of(Identifier.withDefaultNamespace("cherry_leaves")), 0.02F)),
 			Optional.of(Biomes.CHERRY_GROVE), Optional.of(Biomes.MUSHROOM_FIELDS), false);
 		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition definition = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
-			"frost_plains", "Frost Plains", Biomes.PLAINS, -0.3F, 0.2F, true, colors, effects);
+			"frost_plains", "Frost Plains", Biomes.PLAINS, -0.3F, 0.2F, true, colors, effects, com.yoyolee.bettersinglebiome.custom.FeatureChanges.NONE);
 		com.google.gson.JsonObject json = com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(definition, base, other, ops);
 		// The written JSON must load as a biome, and every value must survive a round trip (an ignored field would vanish).
 		Biome decoded = Biome.DIRECT_CODEC.parse(ops, json).getOrThrow(message -> helper.assertionException(net.minecraft.network.chat.Component.literal(message)));
@@ -814,7 +814,8 @@ public class SingleBiomeGameTests {
 		// No hostile mobs: the monster list is empty while other categories stay.
 		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition peaceful = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
 			"peaceful", "Peaceful", Biomes.PLAINS, 0.8F, 0.4F, true, com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors.NONE,
-			new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), true));
+			new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), true),
+			com.yoyolee.bettersinglebiome.custom.FeatureChanges.NONE);
 		Biome peacefulBiome = Biome.DIRECT_CODEC.parse(ops, com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(peaceful, base, other, ops)).getOrThrow();
 		net.minecraft.world.level.biome.MobSpawnSettings peacefulSpawns = peacefulBiome.getAttributes()
 			.applyModifier(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS, net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
@@ -826,7 +827,8 @@ public class SingleBiomeGameTests {
 			com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition withParticle = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
 				"p", "p", Biomes.PLAINS, 0.8F, 0.4F, true, com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors.NONE,
 				new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects(Optional.empty(), Optional.empty(),
-					Optional.of(new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Particles(Optional.of(particle), 0.01F)), Optional.empty(), Optional.empty(), false));
+					Optional.of(new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Particles(Optional.of(particle), 0.01F)), Optional.empty(), Optional.empty(), false),
+				com.yoyolee.bettersinglebiome.custom.FeatureChanges.NONE);
 			var result = Biome.DIRECT_CODEC.parse(ops, com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(withParticle, base, other, ops));
 			check(helper, result.isSuccess(), "Particle " + particle + " does not load: " + result.error().map(Object::toString).orElse(""));
 		}
@@ -839,6 +841,117 @@ public class SingleBiomeGameTests {
 		check(helper, oldDefinition.colors().grass().equals(Optional.of(5214010)) && oldDefinition.colors().sky().isPresent()
 			&& oldDefinition.effects().equals(com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects.NONE), "old definition: " + oldDefinition);
 		check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(Biomes.DESERT) == Biomes.DESERT, "vanilla biome should be its own terrain source");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void customBiomeFeatures(final GameTestHelper helper) {
+		RegistryOps<JsonElement> ops = registries(helper).createSerializationContext(JsonOps.INSTANCE);
+		var biomes = registries(helper).lookupOrThrow(Registries.BIOME);
+		java.util.function.Function<ResourceKey<Biome>, Optional<com.google.gson.JsonObject>> other =
+			key -> biomes.get(key).map(holder -> com.yoyolee.bettersinglebiome.custom.CustomBiomes.baseJson(holder, ops));
+		GenerationStep.Decoration vegetal = GenerationStep.Decoration.VEGETAL_DECORATION;
+
+		// Every template, with its defaults and with the other options, must give a placed feature the game reads.
+		List<com.yoyolee.bettersinglebiome.custom.FeatureTemplate> templates = new java.util.ArrayList<>();
+		for (var kind : com.yoyolee.bettersinglebiome.custom.FeatureTemplate.Kind.values()) {
+			var template = com.yoyolee.bettersinglebiome.custom.FeatureTemplate.defaults(kind);
+			templates.add(template);
+			templates.add(template.with(3, 1, 16).withHeight(40, -20, !template.trapezoid()).withUnderground(!template.underground()));
+		}
+		for (var replace : com.yoyolee.bettersinglebiome.custom.FeatureTemplate.OreTarget.values()) {
+			templates.add(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.defaults(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.Kind.ORE).withReplace(replace));
+		}
+		templates.add(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.defaults(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.Kind.PATCH)
+			.withTarget(Identifier.withDefaultNamespace("sunflower")));
+		templates.add(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.defaults(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.Kind.PLACE)
+			.withTarget(Identifier.withDefaultNamespace("amethyst_geode")).withUnderground(true));
+		for (var template : templates) {
+			var feature = new com.yoyolee.bettersinglebiome.custom.FeatureChanges.CustomFeature("t", template.defaultStep(), Optional.of(template), Optional.empty());
+			var result = feature.validate(ops);
+			check(helper, result.isSuccess(), "Template " + template + " gives an unreadable feature: " + result.error().map(Object::toString).orElse("")
+				+ "\n" + template.toPlacedFeature());
+		}
+		// A misspelt block or feature is caught before it reaches the data pack.
+		for (var kind : com.yoyolee.bettersinglebiome.custom.FeatureTemplate.Kind.values()) {
+			var bad = com.yoyolee.bettersinglebiome.custom.FeatureTemplate.defaults(kind).withTarget(Identifier.withDefaultNamespace("no_such_thing"));
+			check(helper, new com.yoyolee.bettersinglebiome.custom.FeatureChanges.CustomFeature("bad", vegetal, Optional.of(bad), Optional.empty())
+				.validate(ops).isError(), "Unknown id accepted for " + kind);
+		}
+		// Pasted JSON: a vanilla placed feature written out in full (its feature inline) loads as well.
+		Holder<net.minecraft.world.level.levelgen.placement.PlacedFeature> diamonds = registries(helper).lookupOrThrow(Registries.PLACED_FEATURE)
+			.getOrThrow(ResourceKey.create(Registries.PLACED_FEATURE, Identifier.withDefaultNamespace("ore_diamond")));
+		JsonElement pasted = net.minecraft.world.level.levelgen.placement.PlacedFeature.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE,
+			new net.minecraft.world.level.levelgen.placement.PlacedFeature(Holder.direct(diamonds.value().feature().value()), diamonds.value().placement())).getOrThrow();
+		check(helper, new com.yoyolee.bettersinglebiome.custom.FeatureChanges.CustomFeature("pasted", GenerationStep.Decoration.UNDERGROUND_ORES, Optional.empty(), Optional.of(pasted))
+			.validate(ops).isSuccess(), "Pasted placed feature does not load: " + pasted);
+
+		// Find a feature that some overworld biome places before a feature plains also has: appending it
+		// to a plains copy would contradict that biome.
+		List<Holder<Biome>> overworld = List.copyOf(net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(
+			registries(helper).lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+				.getOrThrow(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists.OVERWORLD)).possibleBiomes());
+		Holder<Biome> plains = biomes.getOrThrow(Biomes.PLAINS);
+		java.util.function.Function<Holder<Biome>, List<Identifier>> vegetalIds = biome -> biome.value().getGenerationSettings().features().get(vegetal.ordinal())
+			.stream().map(holder -> holder.unwrapKey().orElseThrow().identifier()).toList();
+		List<Identifier> plainsVegetal = vegetalIds.apply(plains);
+		Identifier conflicting = null;
+		search:
+		for (Holder<Biome> biome : overworld) {
+			List<Identifier> ids = vegetalIds.apply(biome);
+			for (int i = 0; i < ids.size(); i++) {
+				if (plainsVegetal.contains(ids.get(i))) {
+					continue;
+				}
+				for (int j = i + 1; j < ids.size(); j++) {
+					if (plainsVegetal.contains(ids.get(j))) {
+						conflicting = ids.get(i);
+						break search;
+					}
+				}
+			}
+		}
+		check(helper, conflicting != null, "No ordering conflict found to test with");
+		Identifier removed = plainsVegetal.getFirst();
+		var changes = new com.yoyolee.bettersinglebiome.custom.FeatureChanges(List.of(removed),
+			List.of(new com.yoyolee.bettersinglebiome.custom.FeatureChanges.Added(vegetal, conflicting)),
+			List.of(new com.yoyolee.bettersinglebiome.custom.FeatureChanges.CustomFeature("ore", GenerationStep.Decoration.UNDERGROUND_ORES,
+				Optional.of(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.defaults(com.yoyolee.bettersinglebiome.custom.FeatureTemplate.Kind.ORE)), Optional.empty())));
+		var definition = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition("featured", "Featured", Biomes.PLAINS, 0.8F, 0.4F, true,
+			com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors.NONE, com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects.NONE, changes);
+		var roundTrip = com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.CODEC.parse(JsonOps.INSTANCE,
+			com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.CODEC.encodeStart(JsonOps.INSTANCE, definition).getOrThrow()).getOrThrow();
+		check(helper, roundTrip.equals(definition), "Feature changes lost when saved: " + roundTrip.features());
+
+		// The custom feature is listed under its pack id when valid (it is not registered here, so leave it out to decode).
+		com.google.gson.JsonObject withCustom = com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(definition, plains, other,
+			com.yoyolee.bettersinglebiome.custom.FeatureOrder.NONE, index -> true, ops);
+		check(helper, withCustom.get("features").toString().contains(definition.customFeatureId(0).toString()), "custom feature not listed: " + withCustom.get("features"));
+
+		var unsorted = Biome.DIRECT_CODEC.parse(ops, com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(definition, plains, other,
+			com.yoyolee.bettersinglebiome.custom.FeatureOrder.NONE, index -> false, ops)).getOrThrow();
+		List<Holder<Biome>> withUnsorted = new java.util.ArrayList<>(overworld);
+		withUnsorted.add(Holder.direct(unsorted));
+		boolean cycle = false;
+		try {
+			net.minecraft.world.level.biome.FeatureSorter.buildFeaturesPerStep(withUnsorted, biome -> biome.value().getGenerationSettings().features(), true);
+		} catch (IllegalStateException e) {
+			cycle = true;
+		}
+		check(helper, cycle, "Appending " + conflicting + " should have contradicted another biome; the test no longer shows the problem");
+
+		var order = com.yoyolee.bettersinglebiome.custom.FeatureOrder.of(biomes.listElements().toList());
+		Biome sorted = Biome.DIRECT_CODEC.parse(ops, com.yoyolee.bettersinglebiome.custom.CustomBiomes.biomeJson(definition, plains, other, order, index -> false, ops)).getOrThrow();
+		List<Holder<Biome>> withSorted = new java.util.ArrayList<>(overworld);
+		withSorted.add(Holder.direct(sorted));
+		net.minecraft.world.level.biome.FeatureSorter.buildFeaturesPerStep(withSorted, biome -> biome.value().getGenerationSettings().features(), true);
+		List<Identifier> sortedVegetal = vegetalIds.apply(Holder.direct(sorted));
+		check(helper, sortedVegetal.contains(conflicting) && !sortedVegetal.contains(removed), "Feature changes not applied: " + sortedVegetal);
+		List<Identifier> rest = new java.util.ArrayList<>(sortedVegetal);
+		rest.remove(conflicting);
+		List<Identifier> expectedRest = new java.util.ArrayList<>(plainsVegetal);
+		expectedRest.remove(removed);
+		check(helper, rest.equals(expectedRest), "Base features changed order: " + rest + " vs " + expectedRest);
 		helper.succeed();
 	}
 

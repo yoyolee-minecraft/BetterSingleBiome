@@ -77,6 +77,18 @@ public class SingleBiomeClientGameTest implements FabricClientGameTest {
 			minecraft.gui.screen(), net.minecraft.network.chat.Component.translatable("bettersinglebiome.custom_biomes.color.grass"), 0x91BD59, color -> {})));
 		context.waitForScreen(com.yoyolee.bettersinglebiome.client.screen.ColorPickerScreen.class);
 		context.takeScreenshot("bettersinglebiome_color_picker");
+		context.runOnClient(minecraft -> {
+			net.minecraft.client.gui.screens.worldselection.WorldCreationContext worldContext = ((SingleBiomeSettingsScreen) settingsScreen.get()).worldContext();
+			minecraft.gui.setScreen(new com.yoyolee.bettersinglebiome.client.screen.CustomFeatureListScreen(minecraft.gui.screen(), worldContext,
+				worldContext.worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS),
+				com.yoyolee.bettersinglebiome.custom.FeatureChanges.NONE, changes -> {}));
+		});
+		context.waitForScreen(com.yoyolee.bettersinglebiome.client.screen.CustomFeatureListScreen.class);
+		context.takeScreenshot("bettersinglebiome_custom_features");
+		context.runOnClient(minecraft -> minecraft.gui.setScreen(new com.yoyolee.bettersinglebiome.client.screen.CustomFeatureEditScreen(minecraft.gui.screen(),
+			((SingleBiomeSettingsScreen) settingsScreen.get()).worldContext(), null, feature -> {})));
+		context.waitForScreen(com.yoyolee.bettersinglebiome.client.screen.CustomFeatureEditScreen.class);
+		context.takeScreenshot("bettersinglebiome_custom_feature_edit");
 		context.runOnClient(minecraft -> minecraft.gui.setScreen(settingsScreen.get()));
 		context.waitForScreen(SingleBiomeSettingsScreen.class);
 

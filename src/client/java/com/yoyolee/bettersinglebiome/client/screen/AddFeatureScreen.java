@@ -13,15 +13,32 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 
-/** Lists the features of another biome; switching one on adds it to every biome of the world. */
+/**
+ * Lists the features of another biome; switching one on adds it (to every biome of the world, or to a
+ * custom biome, depending on who opened the list).
+ */
 public class AddFeatureScreen extends SearchableListScreen {
-	private final SingleBiomeConfig.Builder config;
 	private final Holder<Biome> source;
+	private final java.util.function.Predicate<SingleBiomeConfig.AddedFeature> isAdded;
+	private final java.util.function.BiConsumer<SingleBiomeConfig.AddedFeature, Boolean> setAdded;
 
 	public AddFeatureScreen(final Screen parent, final SingleBiomeConfig.Builder config, final Holder<Biome> source) {
+		this(parent, source, config.addedFeatures::contains, (entry, added) -> {
+			config.addedFeatures.remove(entry);
+			if (added) {
+				config.addedFeatures.add(entry);
+			}
+		});
+	}
+
+	public AddFeatureScreen(
+		final Screen parent, final Holder<Biome> source, final java.util.function.Predicate<SingleBiomeConfig.AddedFeature> isAdded,
+		final java.util.function.BiConsumer<SingleBiomeConfig.AddedFeature, Boolean> setAdded
+	) {
 		super(parent, Component.translatable("bettersinglebiome.features.add_title", SingleBiomeSettingsScreen.biomeName(source.unwrapKey())));
-		this.config = config;
 		this.source = source;
+		this.isAdded = isAdded;
+		this.setAdded = setAdded;
 	}
 
 	@Override
@@ -44,14 +61,9 @@ public class AddFeatureScreen extends SearchableListScreen {
 				CycleButton<Boolean> toggle = CycleButton.booleanBuilder(
 						Component.translatable("bettersinglebiome.features.added_state").withStyle(ChatFormatting.AQUA),
 						Component.translatable("bettersinglebiome.features.not_added").withStyle(ChatFormatting.GRAY),
-						this.config.addedFeatures.contains(entry))
+						this.isAdded.test(entry))
 					.displayOnlyValue()
-					.create(0, 0, 70, 20, Component.literal(feature.getRegisteredName()), (button, value) -> {
-						this.config.addedFeatures.remove(entry);
-						if (value) {
-							this.config.addedFeatures.add(entry);
-						}
-					});
+					.create(0, 0, 70, 20, Component.literal(feature.getRegisteredName()), (button, value) -> this.setAdded.accept(entry, value));
 				rows.add(RowList.row(this.font, Component.literal("  " + FeatureListScreen.shortId(feature.unwrapKey().get().identifier())), toggle));
 			}
 		}

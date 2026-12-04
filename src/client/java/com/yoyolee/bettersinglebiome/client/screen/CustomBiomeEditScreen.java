@@ -7,6 +7,7 @@ import com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition;
 import com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.GrassModifier;
 import com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Particles;
 import com.yoyolee.bettersinglebiome.custom.CustomBiomes;
+import com.yoyolee.bettersinglebiome.custom.FeatureChanges;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -59,6 +60,7 @@ public class CustomBiomeEditScreen extends SearchableListScreen {
 	private Optional<ResourceKey<Biome>> musicFrom = Optional.empty();
 	private Optional<ResourceKey<Biome>> mobsFrom = Optional.empty();
 	private boolean noMonsters;
+	private FeatureChanges features = FeatureChanges.NONE;
 	private Component status = Component.empty();
 
 	public CustomBiomeEditScreen(final Screen parent, final WorldCreationContext context, final @Nullable CustomBiomeDefinition existing) {
@@ -87,6 +89,7 @@ public class CustomBiomeEditScreen extends SearchableListScreen {
 			this.musicFrom = effects.musicFrom();
 			this.mobsFrom = effects.mobsFrom();
 			this.noMonsters = effects.noMonsters();
+			this.features = existing.features();
 		} else {
 			this.id = "";
 			this.name = "";
@@ -199,6 +202,7 @@ public class CustomBiomeEditScreen extends SearchableListScreen {
 		this.addColorRows(rows);
 		this.addAtmosphereRows(rows);
 		this.addMobRows(rows);
+		this.addFeatureRows(rows);
 
 		rows.add(RowList.row(this.font, Component.empty(), Button.builder(
 			Component.translatable("bettersinglebiome.custom_biomes.save").withStyle(ChatFormatting.GREEN), button -> this.save()
@@ -297,6 +301,15 @@ public class CustomBiomeEditScreen extends SearchableListScreen {
 		rows.addAll(RowList.message(this.font, Component.translatable("bettersinglebiome.custom_biomes.mobs_help").withStyle(ChatFormatting.GRAY)));
 	}
 
+	private void addFeatureRows(final List<RowList.Row> rows) {
+		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.custom_features.title")));
+		int changes = this.features.size();
+		Component label = changes == 0 ? sameAsBase() : Component.translatable("bettersinglebiome.custom_features.changes", changes);
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.custom_features.label"), Button.builder(label, button ->
+			this.minecraft.gui.setScreen(new CustomFeatureListScreen(this, this.context, this.base, this.features, changed -> this.features = changed))
+		).build()));
+	}
+
 	private void save() {
 		if (!CustomBiomeDefinition.isValidId(this.id)) {
 			this.status = Component.translatable("bettersinglebiome.custom_biomes.bad_id").withStyle(ChatFormatting.RED);
@@ -316,7 +329,7 @@ public class CustomBiomeEditScreen extends SearchableListScreen {
 		ResourceKey<Biome> baseKey = this.base.unwrapKey().orElse(Biomes.PLAINS);
 		CustomBiomeDefinition definition = new CustomBiomeDefinition(
 			this.id, this.name.isBlank() ? this.id : this.name.trim(), baseKey, this.temperature, this.downfall, this.precipitation,
-			CustomBiomeDefinition.Colors.fromList(this.colors), effects
+			CustomBiomeDefinition.Colors.fromList(this.colors), effects, this.features
 		);
 		try {
 			CustomBiomes.save(definition, this.context.worldgenLoadContext());

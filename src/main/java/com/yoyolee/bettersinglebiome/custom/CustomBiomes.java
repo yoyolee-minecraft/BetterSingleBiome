@@ -22,6 +22,10 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderSet;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.RegistryOps;
@@ -146,13 +150,33 @@ public final class CustomBiomes {
 
 		HolderLookup.RegistryLookup<Biome> biomes = registries.lookupOrThrow(Registries.BIOME);
 		Map<TagKey<Biome>, List<String>> tags = new java.util.LinkedHashMap<>();
+		// Feature order of every biome that is not one of ours; see FeatureOrder.
+		com.google.common.base.Supplier<FeatureOrder> order = com.google.common.base.Suppliers.memoize(() -> FeatureOrder.of(
+			biomes.listElements().filter(biome -> !biome.key().identifier().getNamespace().equals(CustomBiomeDefinition.NAMESPACE)).toList()
+		));
 		for (CustomBiomeDefinition definition : definitions) {
 			Optional<Holder.Reference<Biome>> base = biomes.get(definition.base());
 			if (base.isEmpty()) {
 				LOGGER.warn("Custom biome {} uses unknown base {}", definition.id(), definition.base());
 				continue;
 			}
-			JsonObject json = biomeJson(definition, base.get(), key -> biomes.get(key).map(holder -> baseJson(holder, ops)), ops);
+			// New features become placed features of the pack; ones the game cannot read are left out.
+			java.util.Set<Integer> validCustom = new java.util.HashSet<>();
+			List<FeatureChanges.CustomFeature> custom = definition.features().custom();
+			for (int i = 0; i < custom.size(); i++) {
+				FeatureChanges.CustomFeature feature = custom.get(i);
+				var result = feature.validate(ops);
+				if (result.error().isPresent()) {
+					LOGGER.warn("Custom biome {}: skipping feature {}: {}", definition.id(), feature.name(), result.error().get().message());
+					continue;
+				}
+				Identifier featureId = definition.customFeatureId(i);
+				write(pack.resolve("data").resolve(featureId.getNamespace()).resolve("worldgen/placed_feature").resolve(featureId.getPath() + ".json"),
+					feature.placedFeature().orElseThrow());
+				validCustom.add(i);
+			}
+			FeatureOrder featureOrder = definition.features().size() == 0 ? FeatureOrder.NONE : order.get();
+			JsonObject json = biomeJson(definition, base.get(), key -> biomes.get(key).map(holder -> baseJson(holder, ops)), featureOrder, validCustom::contains, ops);
 			write(pack.resolve("data").resolve(CustomBiomeDefinition.NAMESPACE).resolve("worldgen/biome").resolve(definition.id() + ".json"), json);
 			// Same tags as the base biome, so structures, mobs and features that check tags treat it the same.
 			base.get().tags().forEach(tag -> tags.computeIfAbsent(tag, t -> new ArrayList<>()).add(definition.key().identifier().toString()));
@@ -177,9 +201,67 @@ public final class CustomBiomes {
 		final java.util.function.Function<ResourceKey<Biome>, Optional<JsonObject>> otherBiome,
 		final com.mojang.serialization.DynamicOps<JsonElement> ops
 	) {
+		return biomeJson(definition, base, otherBiome, FeatureOrder.NONE, index -> true, ops);
+	}
+
+	/** As above; features are sorted by {@code order}, and only custom features passing {@code validCustom} are listed. */
+	public static JsonObject biomeJson(
+		final CustomBiomeDefinition definition, final Holder<Biome> base,
+		final java.util.function.Function<ResourceKey<Biome>, Optional<JsonObject>> otherBiome,
+		final FeatureOrder order, final java.util.function.IntPredicate validCustom,
+		final com.mojang.serialization.DynamicOps<JsonElement> ops
+	) {
 		JsonObject json = baseJson(base, ops);
 		apply(definition, json, otherBiome);
+		if (definition.features().size() > 0) {
+			json.add("features", featuresJson(definition, base, order, validCustom));
+		}
 		return json;
+	}
+
+	/** The base biome's placed features per step, with the definition's feature changes applied. */
+	private static JsonArray featuresJson(
+		final CustomBiomeDefinition definition, final Holder<Biome> base, final FeatureOrder order, final java.util.function.IntPredicate validCustom
+	) {
+		GenerationStep.Decoration[] steps = GenerationStep.Decoration.values();
+		FeatureChanges changes = definition.features();
+		java.util.Set<Identifier> removed = new java.util.HashSet<>(changes.removed());
+		List<HolderSet<PlacedFeature>> baseFeatures = base.value().getGenerationSettings().features();
+		List<List<Identifier>> lists = new ArrayList<>();
+		java.util.Set<Identifier> present = new java.util.HashSet<>();
+		for (int i = 0; i < steps.length; i++) {
+			List<Identifier> list = new ArrayList<>();
+			if (i < baseFeatures.size()) {
+				baseFeatures.get(i).stream().map(Holder::unwrapKey).flatMap(Optional::stream).map(ResourceKey::identifier)
+					.filter(id -> !removed.contains(id)).forEach(list::add);
+			}
+			present.addAll(list);
+			lists.add(list);
+		}
+		for (FeatureChanges.Added added : changes.added()) {
+			// A feature listed in two steps would trip vanilla's feature order check.
+			if (present.add(added.feature())) {
+				lists.get(added.step().ordinal()).add(added.feature());
+			}
+		}
+		for (int i = 0; i < changes.custom().size(); i++) {
+			if (validCustom.test(i)) {
+				lists.get(changes.custom().get(i).step().ordinal()).add(definition.customFeatureId(i));
+			}
+		}
+		int stepCount = baseFeatures.size();
+		for (int i = 0; i < steps.length; i++) {
+			if (!lists.get(i).isEmpty()) {
+				stepCount = Math.max(stepCount, i + 1);
+			}
+		}
+		JsonArray result = new JsonArray();
+		for (int i = 0; i < stepCount; i++) {
+			JsonArray step = new JsonArray();
+			order.sort(steps[i], lists.get(i)).forEach(id -> step.add(id.toString()));
+			result.add(step);
+		}
+		return result;
 	}
 
 	/** Base biome values as JSON, used to prefill the editor. */
