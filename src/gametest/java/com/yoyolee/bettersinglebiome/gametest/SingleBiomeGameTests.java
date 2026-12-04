@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryAccess;
@@ -952,6 +953,70 @@ public class SingleBiomeGameTests {
 		List<Identifier> expectedRest = new java.util.ArrayList<>(plainsVegetal);
 		expectedRest.remove(removed);
 		check(helper, rest.equals(expectedRest), "Base features changed order: " + rest + " vs " + expectedRest);
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = 2400)
+	public void featurePreviewShapes(final GameTestHelper helper) {
+		RegistryAccess registries = registries(helper);
+		RegistryOps<JsonElement> ops = registries.createSerializationContext(JsonOps.INSTANCE);
+		var terrain = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(registries, registries.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS), SEED);
+		java.util.Map<String, PlacedFeature> features = new java.util.LinkedHashMap<>();
+		for (var kind : com.yoyolee.bettersinglebiome.custom.FeatureTemplate.Kind.values()) {
+			features.put("template_" + kind.getSerializedName(), PlacedFeature.DIRECT_CODEC.parse(ops,
+				com.yoyolee.bettersinglebiome.custom.FeatureTemplate.defaults(kind).toPlacedFeature()).getOrThrow());
+		}
+		for (String id : List.of("trees_plains", "ore_diamond", "amethyst_geode", "patch_sunflower", "fossil_upper")) {
+			features.put(id, registries.lookupOrThrow(Registries.PLACED_FEATURE)
+				.getOrThrow(ResourceKey.create(Registries.PLACED_FEATURE, Identifier.withDefaultNamespace(id))).value());
+		}
+		String render = System.getenv("BSB_RENDER_DIR");
+		java.util.Map<String, java.util.Set<net.minecraft.world.level.block.Block>> blocks = new java.util.HashMap<>();
+		for (var entry : features.entrySet()) {
+			var shape = com.yoyolee.bettersinglebiome.custom.preview.FeaturePreview.shape(terrain, registries, entry.getValue(), 7L);
+			if (entry.getKey().equals("fossil_upper")) {
+				// Fossils need a real world (structure templates): the preview must say so instead of crashing.
+				check(helper, shape.error().isPresent(), "fossil preview should report an error");
+				continue;
+			}
+			check(helper, shape.error().isEmpty() && !shape.placed().isEmpty(), entry.getKey() + " placed nothing: " + shape.error());
+			blocks.put(entry.getKey(), shape.placed().values().stream().map(BlockState::getBlock).collect(java.util.stream.Collectors.toSet()));
+			if (render != null) {
+				java.util.Map<BlockPos, com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.Voxel> voxels = new java.util.HashMap<>();
+				shape.ground().forEach((pos, state) -> voxels.put(pos, new com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.Voxel(
+					(state.getMapColor(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, pos).col & 0xFEFEFE) >> 1, false)));
+				shape.placed().forEach((pos, state) -> voxels.put(pos, new com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.Voxel(
+					state.getMapColor(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, pos).col, !state.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, pos))));
+				int middleZ = (int) Math.floor(shape.placed().keySet().stream().mapToInt(BlockPos::getZ).average().orElse(0.0));
+				for (boolean cut : new boolean[]{false, true}) {
+					java.util.Map<BlockPos, com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.Voxel> shown = new java.util.HashMap<>(voxels);
+					if (cut) {
+						shown.keySet().removeIf(pos -> pos.getZ() > middleZ);
+					}
+					shown.keySet().removeIf(pos -> shape.placed().containsKey(pos) && shape.placed().get(pos).isAir());
+					int[] pixels = com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.render(shown, 256, 256, Math.PI / 4, Math.PI / 6, 1.0, 0xFF202830);
+					java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(256, 256, java.awt.image.BufferedImage.TYPE_INT_RGB);
+					image.setRGB(0, 0, 256, 256, pixels, 0, 256);
+					try {
+						javax.imageio.ImageIO.write(image, "png", new java.io.File(render, "feature_" + entry.getKey() + (cut ? "_cut" : "") + ".png"));
+					} catch (java.io.IOException e) {
+						throw new java.io.UncheckedIOException(e);
+					}
+				}
+			}
+		}
+		check(helper, blocks.get("template_ore").contains(net.minecraft.world.level.block.Blocks.DIAMOND_ORE), "ore template: " + blocks.get("template_ore"));
+		check(helper, blocks.get("template_patch").contains(net.minecraft.world.level.block.Blocks.POPPY), "patch template: " + blocks.get("template_patch"));
+		check(helper, blocks.get("template_place").containsAll(List.of(net.minecraft.world.level.block.Blocks.OAK_LOG, net.minecraft.world.level.block.Blocks.OAK_LEAVES)),
+			"oak template: " + blocks.get("template_place"));
+		check(helper, blocks.get("amethyst_geode").contains(net.minecraft.world.level.block.Blocks.AMETHYST_BLOCK), "geode: " + blocks.get("amethyst_geode"));
+
+		// Placement dots: four diamond-style veins in every chunk of the default ore template.
+		List<BlockPos> ores = com.yoyolee.bettersinglebiome.custom.preview.FeaturePreview.positions(terrain, registries, features.get("template_ore"), 7L, 4);
+		check(helper, ores.size() == 4 * 64, "ore template should give 4 veins in each of 64 chunks: " + ores.size());
+		check(helper, ores.stream().allMatch(pos -> pos.getY() >= -64 && pos.getY() <= 16 && pos.getX() >= -64 && pos.getX() < 64), "ore positions out of range");
+		List<BlockPos> flowers = com.yoyolee.bettersinglebiome.custom.preview.FeaturePreview.positions(terrain, registries, features.get("template_patch"), 7L, 4);
+		check(helper, !flowers.isEmpty() && flowers.size() < 64 * 64, "patch positions: " + flowers.size());
 		helper.succeed();
 	}
 

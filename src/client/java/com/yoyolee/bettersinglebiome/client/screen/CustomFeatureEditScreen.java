@@ -35,6 +35,7 @@ public class CustomFeatureEditScreen extends SearchableListScreen {
 	private enum Mode { ORE, PATCH, PLACE, JSON }
 
 	private final WorldCreationContext context;
+	private final net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> base;
 	private final Consumer<FeatureChanges.CustomFeature> onSave;
 	private String name;
 	private Mode mode;
@@ -44,11 +45,13 @@ public class CustomFeatureEditScreen extends SearchableListScreen {
 	private Component status = Component.empty();
 
 	public CustomFeatureEditScreen(
-		final Screen parent, final WorldCreationContext context, final FeatureChanges.@Nullable CustomFeature existing,
+		final Screen parent, final WorldCreationContext context, final net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> base,
+		final FeatureChanges.@Nullable CustomFeature existing,
 		final Consumer<FeatureChanges.CustomFeature> onSave
 	) {
 		super(parent, Component.translatable(existing == null ? "bettersinglebiome.custom_features.new_title" : "bettersinglebiome.custom_features.edit_title"));
 		this.context = context;
+		this.base = base;
 		this.onSave = onSave;
 		if (existing == null) {
 			this.name = "";
@@ -148,10 +151,14 @@ public class CustomFeatureEditScreen extends SearchableListScreen {
 			.create(0, 0, RowList.WIDGET_WIDTH, 20, Component.empty(), (button, value) -> this.step = value);
 		stepButton.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.custom_features.step.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.custom_features.step"), stepButton));
+		int third = RowList.WIDGET_WIDTH / 3 - 2;
+		Button preview = Button.builder(Component.translatable("bettersinglebiome.feature_preview.button"), button -> this.preview()).width(third).build();
+		preview.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_preview.tooltip")));
 		rows.add(RowList.row(this.font, Component.empty(), Button.builder(
-			Component.translatable("bettersinglebiome.custom_features.check"), button -> this.check(false)).width(RowList.WIDGET_WIDTH / 2 - 2).build(),
+			Component.translatable("bettersinglebiome.custom_features.check"), button -> this.check(false)).width(third).build(),
+			preview,
 			Button.builder(Component.translatable("bettersinglebiome.custom_biomes.save").withStyle(ChatFormatting.GREEN), button -> this.check(true))
-				.width(RowList.WIDGET_WIDTH / 2 - 2).build()));
+				.width(third).build()));
 		return rows;
 	}
 
@@ -275,6 +282,19 @@ public class CustomFeatureEditScreen extends SearchableListScreen {
 		if (this.check(false) && wrapped) {
 			this.status = Component.translatable("bettersinglebiome.custom_features.wrapped").withStyle(ChatFormatting.GREEN);
 		}
+	}
+
+	/** Opens the 3D preview of the feature as it is now, if it is valid. */
+	private void preview() {
+		FeatureChanges.CustomFeature feature = this.feature();
+		var result = feature.validate(this.context.worldgenLoadContext().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE));
+		if (result.error().isPresent()) {
+			this.status = Component.translatable("bettersinglebiome.custom_features.invalid", result.error().get().message()).withStyle(ChatFormatting.RED);
+			this.refreshRows();
+			return;
+		}
+		this.minecraft.gui.setScreen(new FeaturePreviewScreen(this, this.context.worldgenLoadContext(), this.base, result.getOrThrow(),
+			Component.literal(feature.name())));
 	}
 
 	/** Reads the feature with the game's own codec; saves it when asked and it is valid. */

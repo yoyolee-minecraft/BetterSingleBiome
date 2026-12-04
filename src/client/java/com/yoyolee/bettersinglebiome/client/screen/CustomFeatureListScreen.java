@@ -87,6 +87,18 @@ public class CustomFeatureListScreen extends SearchableListScreen {
 		});
 	}
 
+	/** A button that opens the 3D preview of a feature from the registry. */
+	private Button previewButton(final Identifier id) {
+		Button button = Button.builder(Component.translatable("bettersinglebiome.feature_preview.button"), b ->
+			this.context.worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE)
+				.get(ResourceKey.create(net.minecraft.core.registries.Registries.PLACED_FEATURE, id))
+				.ifPresent(feature -> this.minecraft.gui.setScreen(new FeaturePreviewScreen(this, this.context.worldgenLoadContext(), this.base,
+					feature.value(), Component.literal(FeatureListScreen.shortId(id)))))
+		).width(50).build();
+		button.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_preview.tooltip")));
+		return button;
+	}
+
 	private static boolean matches(final String filter, final String text) {
 		return filter.isEmpty() || text.toLowerCase(Locale.ROOT).contains(filter);
 	}
@@ -107,7 +119,7 @@ public class CustomFeatureListScreen extends SearchableListScreen {
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.custom_features.new_header")));
 		rows.add(RowList.row(this.font, Component.empty(), Button.builder(Component.translatable("bettersinglebiome.custom_features.new"), button ->
-			this.minecraft.gui.setScreen(new CustomFeatureEditScreen(this, this.context, null, feature -> {
+			this.minecraft.gui.setScreen(new CustomFeatureEditScreen(this, this.context, this.base, null, feature -> {
 				this.custom.add(feature);
 				this.changed();
 			}))
@@ -123,13 +135,18 @@ public class CustomFeatureListScreen extends SearchableListScreen {
 			Component label = Component.literal("  " + feature.name()).withStyle(error.isPresent() ? ChatFormatting.RED : ChatFormatting.AQUA)
 				.append(Component.literal(" (").append(FeatureListScreen.stepName(feature.step())).append(")").withStyle(ChatFormatting.GRAY));
 			Button edit = Button.builder(Component.translatable("bettersinglebiome.custom_features.edit"), button ->
-				this.minecraft.gui.setScreen(new CustomFeatureEditScreen(this, this.context, feature, changed -> {
+				this.minecraft.gui.setScreen(new CustomFeatureEditScreen(this, this.context, this.base, feature, changed -> {
 					this.custom.set(index, changed);
 					this.changed();
 				}))
 			).width(50).build();
 			error.ifPresent(message -> edit.setTooltip(Tooltip.create(Component.literal(message))));
-			rows.add(RowList.row(this.font, label, edit, this.removeButton(() -> this.custom.remove(index))));
+			Button preview = Button.builder(Component.translatable("bettersinglebiome.feature_preview.button"), button ->
+				feature.validate(ops).result().ifPresent(placed -> this.minecraft.gui.setScreen(new FeaturePreviewScreen(this,
+					this.context.worldgenLoadContext(), this.base, placed, Component.literal(feature.name()))))
+			).width(50).build();
+			preview.active = error.isEmpty();
+			rows.add(RowList.row(this.font, label, preview, edit, this.removeButton(() -> this.custom.remove(index))));
 		}
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.custom_features.borrowed_header")));
@@ -144,7 +161,7 @@ public class CustomFeatureListScreen extends SearchableListScreen {
 			}
 			Component label = Component.literal("  " + FeatureListScreen.shortId(entry.feature())).withStyle(ChatFormatting.AQUA)
 				.append(Component.literal(" (").append(FeatureListScreen.stepName(entry.step())).append(")").withStyle(ChatFormatting.GRAY));
-			rows.add(RowList.row(this.font, label, this.removeButton(() -> this.added.remove(entry))));
+			rows.add(RowList.row(this.font, label, this.previewButton(entry.feature()), this.removeButton(() -> this.added.remove(entry))));
 		}
 
 		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.custom_features.base_header",
@@ -168,7 +185,7 @@ public class CustomFeatureListScreen extends SearchableListScreen {
 						}
 						this.onChange.accept(new FeatureChanges(List.copyOf(this.removed), List.copyOf(this.added), List.copyOf(this.custom)));
 					});
-				rows.add(RowList.row(this.font, Component.literal("  " + FeatureListScreen.shortId(id)), toggle));
+				rows.add(RowList.row(this.font, Component.literal("  " + FeatureListScreen.shortId(id)), this.previewButton(id), toggle));
 			}
 		}
 		return rows;

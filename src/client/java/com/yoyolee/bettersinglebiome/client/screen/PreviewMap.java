@@ -31,7 +31,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * Top-down preview of a configuration, computed in the background. Each cell runs the same noise
  * column as real generation (without surface rules or features), so height and water are accurate;
- * biomes come from {@link BiomePicker}.
+ * biomes come from {@link BiomePicker}. Clicking the map shows a vertical cross-section through the
+ * clicked point instead (east to west), which also shows caves, overhangs and stacked floating islands.
  */
 public final class PreviewMap {
 	public static final int CELLS = 64;
@@ -45,12 +46,34 @@ public final class PreviewMap {
 	private int @Nullable [] colors;
 	private boolean computing;
 
+	/** Cross-section: 128 columns 4 blocks apart, so 512 blocks wide, each row 4 blocks high. */
+	public static final int SECTION_COLUMNS = 128;
+	public static final int SECTION_STEP = 4;
+	private final AtomicInteger sectionGeneration = new AtomicInteger();
+	private boolean showSection;
+	private int sectionX;
+	private int sectionZ;
+	private @Nullable Object sectionKey;
+	private @Nullable Section section;
+	private boolean sectionComputing;
+	/** Where the map or section was last drawn, for clicks. */
+	private int lastX;
+	private int lastY;
+	private int lastSize;
+
+	/** Colours top row first, column by column; {@code top} and {@code bottom} are the Y range shown. */
+	private record Section(int[] colors, int rows, int top, int bottom) {
+	}
+
 	public PreviewMap(final HolderGetter<NormalNoise> noises) {
 		this.noises = noises;
 	}
 
 	/** Starts a new computation if the configuration or seed changed. Call on the client thread. */
 	public void update(final SingleBiomeConfig config, final long seed) {
+		if (this.showSection) {
+			this.updateSection(config, seed);
+		}
 		if (config.equals(this.shownConfig) && seed == this.shownSeed) {
 			return;
 		}
@@ -69,7 +92,81 @@ public final class PreviewMap {
 			});
 	}
 
+	private void updateSection(final SingleBiomeConfig config, final long seed) {
+		java.util.List<Object> key = java.util.List.of(config, seed, this.sectionX, this.sectionZ);
+		if (key.equals(this.sectionKey)) {
+			return;
+		}
+		this.sectionKey = key;
+		int id = this.sectionGeneration.incrementAndGet();
+		this.sectionComputing = true;
+		int centerX = this.sectionX;
+		int centerZ = this.sectionZ;
+		CompletableFuture.supplyAsync(() -> computeSection(config, seed, this.noises, centerX, centerZ, () -> this.sectionGeneration.get() != id),
+				Util.backgroundExecutor())
+			.whenComplete((result, error) -> {
+				if (this.sectionGeneration.get() == id) {
+					if (result != null) {
+						this.section = result;
+					}
+					this.sectionComputing = false;
+				}
+			});
+	}
+
+	/** Shows the cross-section through ({@code x}, {@code z}), as a click there would. */
+	public void showSection(final int x, final int z) {
+		this.sectionX = x;
+		this.sectionZ = z;
+		this.showSection = true;
+		if (this.shownConfig != null) {
+			this.updateSection(this.shownConfig, this.shownSeed);
+		}
+	}
+
+	/** Whether the cross-section finished computing (for tests). */
+	public boolean sectionReady() {
+		return this.section != null && !this.sectionComputing;
+	}
+
+	/**
+	 * Clicking the map picks the cross-section line through that point; clicking the cross-section goes
+	 * back to the map. Returns whether the click was on the preview.
+	 */
+	public boolean mouseClicked(final double mouseX, final double mouseY) {
+		if (this.lastSize <= 0 || mouseX < this.lastX || mouseX >= this.lastX + this.lastSize || mouseY < this.lastY
+			|| mouseY >= this.lastY + (this.showSection ? this.sectionHeight(this.lastSize) : this.lastSize)) {
+			return false;
+		}
+		if (this.showSection) {
+			this.showSection = false;
+		} else {
+			double cellX = (mouseX - this.lastX) / this.lastSize * CELLS - CELLS / 2.0;
+			double cellZ = (mouseY - this.lastY) / this.lastSize * CELLS - CELLS / 2.0;
+			this.sectionX = (int) Math.round(cellX * BLOCKS_PER_CELL);
+			this.sectionZ = (int) Math.round(cellZ * BLOCKS_PER_CELL);
+			this.showSection = true;
+			if (this.shownConfig != null) {
+				this.updateSection(this.shownConfig, this.shownSeed);
+			}
+		}
+		return true;
+	}
+
+	private int sectionHeight(final int size) {
+		Section current = this.section;
+		int rows = current == null ? SECTION_COLUMNS * 3 / 4 : current.rows();
+		return size * rows / SECTION_COLUMNS;
+	}
+
 	public void render(final GuiGraphicsExtractor graphics, final Font font, final int x, final int y, final int size) {
+		this.lastX = x;
+		this.lastY = y;
+		this.lastSize = size;
+		if (this.showSection) {
+			this.renderSection(graphics, font, x, y, size);
+			return;
+		}
 		graphics.fill(x - 1, y - 1, x + size + 1, y + size + 1, 0xFF000000);
 		int[] current = this.colors;
 		if (current != null) {
@@ -84,10 +181,118 @@ public final class PreviewMap {
 			int c = x + size / 2;
 			int m = y + size / 2;
 			graphics.fill(c - 1, m - 1, c + 2, m + 2, 0xFFFF2020);
+			if (this.sectionKey != null) {
+				// The last cross-section line.
+				int half = SECTION_COLUMNS * SECTION_STEP / 2;
+				int lineY = y + (int) Math.round((this.sectionZ / (double) BLOCKS_PER_CELL + CELLS / 2.0) * size / CELLS);
+				int lineX0 = x + (int) Math.round(((this.sectionX - half) / (double) BLOCKS_PER_CELL + CELLS / 2.0) * size / CELLS);
+				int lineX1 = x + (int) Math.round(((this.sectionX + half) / (double) BLOCKS_PER_CELL + CELLS / 2.0) * size / CELLS);
+				graphics.fill(Math.max(x, lineX0), lineY, Math.min(x + size, Math.max(lineX1, lineX0 + 1)), lineY + 1, 0xFFFFFFFF);
+			}
 		}
 		Component caption = Component.translatable(this.computing ? "bettersinglebiome.preview.computing" : "bettersinglebiome.preview.caption",
 			CELLS * BLOCKS_PER_CELL);
 		graphics.text(font, caption, x, y + size + 4, 0xFFC0C0C0);
+		graphics.text(font, Component.translatable("bettersinglebiome.preview.click_for_section"), x, y + size + 15, 0xFF909090);
+	}
+
+	private void renderSection(final GuiGraphicsExtractor graphics, final Font font, final int x, final int y, final int size) {
+		int height = this.sectionHeight(size);
+		graphics.fill(x - 1, y - 1, x + size + 1, y + height + 1, 0xFF000000);
+		Section current = this.section;
+		if (current != null) {
+			int rows = current.rows();
+			for (int i = 0; i < SECTION_COLUMNS; i++) {
+				int x0 = x + i * size / SECTION_COLUMNS;
+				int x1 = x + (i + 1) * size / SECTION_COLUMNS;
+				// One rectangle per run of equal colours.
+				int start = 0;
+				for (int r = 1; r <= rows; r++) {
+					if (r == rows || current.colors()[i * rows + r] != current.colors()[i * rows + start]) {
+						graphics.fill(x0, y + start * height / rows, x1, y + r * height / rows, current.colors()[i * rows + start]);
+						start = r;
+					}
+				}
+			}
+			// The clicked point.
+			int c = x + size / 2;
+			graphics.fill(c, y, c + 1, y + height, 0x60FF2020);
+			graphics.text(font, Component.literal("Y " + current.top()), x + 2, y + 2, 0xFFFFFFFF);
+			graphics.text(font, Component.literal("Y " + current.bottom()), x + 2, y + height - 10, 0xFFFFFFFF);
+		}
+		int half = SECTION_COLUMNS * SECTION_STEP / 2;
+		Component caption = Component.translatable(this.sectionComputing ? "bettersinglebiome.preview.computing" : "bettersinglebiome.preview.section_caption",
+			this.sectionX - half, this.sectionX + half, this.sectionZ);
+		graphics.text(font, caption, x, y + height + 4, 0xFFC0C0C0);
+		graphics.text(font, Component.translatable("bettersinglebiome.preview.click_for_map"), x, y + height + 15, 0xFF909090);
+	}
+
+	private static @Nullable Section computeSection(
+		final SingleBiomeConfig config, final long seed, final HolderGetter<NormalNoise> noises, final int centerX, final int centerZ,
+		final java.util.function.BooleanSupplier cancelled
+	) {
+		NoiseGeneratorSettings settings = TerrainTransformer.transform(config.settings().value(), config);
+		RandomState randomState = RandomState.create(noises, seed, settings);
+		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(config.biome()), Holder.direct(settings));
+		LevelHeightAccessor bounds = LevelHeightAccessor.create(settings.noiseSettings().minY(), settings.noiseSettings().height());
+		Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
+		BiomePicker picker = new BiomePicker(config);
+		boolean islands = config.islands().isPresent();
+		int rows = bounds.getHeight() / SECTION_STEP;
+		int[] colors = new int[SECTION_COLUMNS * rows];
+		Map<Holder<?>, Integer> biomeColors = new HashMap<>();
+		for (int i = 0; i < SECTION_COLUMNS; i++) {
+			if (cancelled.getAsBoolean()) {
+				return null;
+			}
+			int blockX = centerX + (i - SECTION_COLUMNS / 2) * SECTION_STEP;
+			NoiseColumn column = generator.getBaseColumn(blockX, centerZ, bounds, randomState);
+			// Surface: the topmost solid block. Above it is sky (or sea), below it air is a cave.
+			int surface = Integer.MIN_VALUE;
+			for (int y = bounds.getMaxY(); y >= bounds.getMinY(); y--) {
+				BlockState state = column.getBlock(y);
+				if (!state.isAir() && state.getFluidState().isEmpty()) {
+					surface = y;
+					break;
+				}
+			}
+			int biomeColor = 0xFF7DB85A;
+			if (surface != Integer.MIN_VALUE) {
+				Holder<Biome> biome = picker.pick(sampler.sample(blockX >> 2, surface >> 2, centerZ >> 2));
+				biomeColor = biomeColors.computeIfAbsent(biome, b -> biomeColor(biome.unwrapKey().orElse(null)));
+			}
+			// With floating islands every solid run has its own top, so track the distance to the run's top.
+			int runTop = Integer.MIN_VALUE;
+			int[] perBlock = new int[bounds.getHeight()];
+			for (int y = bounds.getMaxY(); y >= bounds.getMinY(); y--) {
+				BlockState state = column.getBlock(y);
+				boolean solid = !state.isAir() && state.getFluidState().isEmpty();
+				int color;
+				if (solid) {
+					if (runTop == Integer.MIN_VALUE) {
+						runTop = y;
+					}
+					int depth = runTop - y;
+					color = depth < 4 ? biomeColor : y < 0 ? 0xFF4E4E58 : 0xFF7E7E7E;
+				} else {
+					if (islands) {
+						runTop = Integer.MIN_VALUE;
+					}
+					if (!state.getFluidState().isEmpty() && !islands) {
+						color = state.getFluidState().getType().isSame(Fluids.LAVA) ? 0xFFE0661A : y > surface ? 0xFF3A6FD0 : 0xFF2A4C90;
+					} else {
+						color = y > surface || islands ? 0xFFA8C8F0 : 0xFF2A2420;
+					}
+				}
+				perBlock[bounds.getMaxY() - y] = color;
+			}
+			// Each row shows the block in the middle of its 4.
+			for (int r = 0; r < rows; r++) {
+				int chosen = perBlock[r * SECTION_STEP + SECTION_STEP / 2];
+				colors[i * rows + r] = chosen;
+			}
+		}
+		return new Section(colors, rows, bounds.getMaxY(), bounds.getMinY());
 	}
 
 	private static int @Nullable [] compute(

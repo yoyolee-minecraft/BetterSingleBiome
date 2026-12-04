@@ -109,11 +109,15 @@ public class SingleBiomeSettingsScreen extends Screen {
 		}
 	}
 
+	public PreviewMap previewMap() {
+		return this.preview;
+	}
+
 	/** Free width to the right of the settings list, or 0 if there is no room for the preview there. */
 	private int previewSize() {
 		int left = this.width / 2 + 175;
 		int space = this.width - left - 10;
-		int size = Math.min(Math.min(space, 240), this.layout.getContentHeight() - 24);
+		int size = Math.min(Math.min(space, 240), this.layout.getContentHeight() - 36);
 		return size >= 100 ? size : 0;
 	}
 
@@ -126,6 +130,14 @@ public class SingleBiomeSettingsScreen extends Screen {
 			int x = left + (this.width - left - size) / 2;
 			this.preview.render(graphics, this.font, x, this.layout.getHeaderHeight() + 6, size);
 		}
+	}
+
+	@Override
+	public boolean mouseClicked(final net.minecraft.client.input.MouseButtonEvent event, final boolean doubleClick) {
+		if (this.previewSize() > 0 && this.preview.mouseClicked(event.x(), event.y())) {
+			return true;
+		}
+		return super.mouseClicked(event, doubleClick);
 	}
 
 	@Override

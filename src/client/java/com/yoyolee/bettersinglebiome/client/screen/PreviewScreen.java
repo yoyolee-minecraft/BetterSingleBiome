@@ -32,6 +32,11 @@ public class PreviewScreen extends Screen {
 	}
 
 	@Override
+	public boolean mouseClicked(final net.minecraft.client.input.MouseButtonEvent event, final boolean doubleClick) {
+		return this.map.mouseClicked(event.x(), event.y()) || super.mouseClicked(event, doubleClick);
+	}
+
+	@Override
 	public void onClose() {
 		this.minecraft.gui.setScreen(this.parent);
 	}

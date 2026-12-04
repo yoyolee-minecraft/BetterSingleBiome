@@ -121,6 +121,9 @@
 	"bettersinglebiome.preview.open": "顯示...",
 	"bettersinglebiome.preview.computing": "正在計算預覽...",
 	"bettersinglebiome.preview.caption": "預覽範圍 %s 格（近似）",
+	"bettersinglebiome.preview.click_for_section": "點地圖可看該處的剖面",
+	"bettersinglebiome.preview.click_for_map": "點剖面回到地圖",
+	"bettersinglebiome.preview.section_caption": "剖面：x %s 到 %s，z = %s",
 	"bettersinglebiome.spawns": "生物生成借用",
 	"bettersinglebiome.spawns.none": "僅此生態域",
 	"bettersinglebiome.spawns.title": "借用生物生成",
@@ -281,5 +284,17 @@
 	"bettersinglebiome.particle.end_rod": "終界燭光點",
 	"bettersinglebiome.particle.glow": "發光粒子",
 	"bettersinglebiome.particle.white_smoke": "白煙",
-	"bettersinglebiome.particle.underwater": "水下微粒"
+	"bettersinglebiome.particle.underwater": "水下微粒",
+	"bettersinglebiome.feature_preview.title": "地物預覽：%s",
+	"bettersinglebiome.feature_preview.button": "預覽",
+	"bettersinglebiome.feature_preview.tooltip": "以 3D 顯示這個地物生成一次的樣子，以及它在 8 × 8 區塊內的生成位置",
+	"bettersinglebiome.feature_preview.reroll": "重新生成",
+	"bettersinglebiome.feature_preview.blocks": "%s 個方塊",
+	"bettersinglebiome.feature_preview.controls": "左：生成一次的形狀（拖曳旋轉、滾輪縮放）。右：8 × 8 區塊內的生成位置（黃點在地表，紅點在地下）。",
+	"bettersinglebiome.feature_preview.nothing": "預覽地形中央附近沒有放置任何方塊。這個地物可能需要此地形沒有的方塊或位置，可以按「重新生成」再試。",
+	"bettersinglebiome.feature_preview.failed": "這個地物需要實際世界才能生成，無法預覽：%s",
+	"bettersinglebiome.feature_preview.dots": "64 個區塊內共 %s 處（平均每區塊 %s），Y %s 到 %s",
+	"bettersinglebiome.feature_preview.no_dots": "64 個區塊內沒有生成位置：地物很稀有，或它的篩選條件排除了這種地形。",
+	"bettersinglebiome.feature_preview.dots_failed": "無法計算生成位置：%s",
+	"bettersinglebiome.feature_preview.cut": "剖開"
 }

@@ -121,6 +121,9 @@
 	"bettersinglebiome.preview.open": "Show...",
 	"bettersinglebiome.preview.computing": "Computing preview...",
 	"bettersinglebiome.preview.caption": "Preview, %s blocks across (approximate)",
+	"bettersinglebiome.preview.click_for_section": "Click the map for a cross-section",
+	"bettersinglebiome.preview.click_for_map": "Click the section to go back to the map",
+	"bettersinglebiome.preview.section_caption": "Cross-section x %s to %s at z %s",
 	"bettersinglebiome.spawns": "Mob spawns from",
 	"bettersinglebiome.spawns.none": "This biome only",
 	"bettersinglebiome.spawns.title": "Borrow Mob Spawns",
@@ -281,5 +284,17 @@
 	"bettersinglebiome.particle.end_rod": "End rod sparks",
 	"bettersinglebiome.particle.glow": "Glow",
 	"bettersinglebiome.particle.white_smoke": "White smoke",
-	"bettersinglebiome.particle.underwater": "Underwater specks"
+	"bettersinglebiome.particle.underwater": "Underwater specks",
+	"bettersinglebiome.feature_preview.title": "Feature preview: %s",
+	"bettersinglebiome.feature_preview.button": "Preview",
+	"bettersinglebiome.feature_preview.tooltip": "Show one generated copy of this feature in 3D, and where it lands in an 8 × 8 chunk area",
+	"bettersinglebiome.feature_preview.reroll": "Reroll",
+	"bettersinglebiome.feature_preview.blocks": "%s blocks",
+	"bettersinglebiome.feature_preview.controls": "Left: one occurrence (drag to turn, scroll to zoom). Right: where it lands, 8 × 8 chunks (yellow on the surface, red underground).",
+	"bettersinglebiome.feature_preview.nothing": "Nothing was placed near the middle of the preview terrain. The feature may need a block or spot this terrain does not have; try Reroll.",
+	"bettersinglebiome.feature_preview.failed": "This feature cannot be previewed outside a world: %s",
+	"bettersinglebiome.feature_preview.dots": "%s places in 64 chunks (%s per chunk), Y %s to %s",
+	"bettersinglebiome.feature_preview.no_dots": "No places in 64 chunks: the feature is rare or its filters reject this terrain.",
+	"bettersinglebiome.feature_preview.dots_failed": "Could not compute where it lands: %s",
+	"bettersinglebiome.feature_preview.cut": "Cut open"
 }

@@ -59,6 +59,9 @@ public class SingleBiomeClientGameTest implements FabricClientGameTest {
 		});
 		context.waitForScreen(SingleBiomeSettingsScreen.class);
 		context.takeScreenshot("bettersinglebiome_settings");
+		context.runOnClient(minecraft -> ((SingleBiomeSettingsScreen) minecraft.gui.screen()).previewMap().showSection(0, 0));
+		context.waitFor(minecraft -> ((SingleBiomeSettingsScreen) minecraft.gui.screen()).previewMap().sectionReady(), 1200);
+		context.takeScreenshot("bettersinglebiome_settings_section");
 
 		// Custom biome editor and colour picker.
 		java.util.concurrent.atomic.AtomicReference<net.minecraft.client.gui.screens.Screen> settingsScreen = new java.util.concurrent.atomic.AtomicReference<>();
@@ -86,9 +89,27 @@ public class SingleBiomeClientGameTest implements FabricClientGameTest {
 		context.waitForScreen(com.yoyolee.bettersinglebiome.client.screen.CustomFeatureListScreen.class);
 		context.takeScreenshot("bettersinglebiome_custom_features");
 		context.runOnClient(minecraft -> minecraft.gui.setScreen(new com.yoyolee.bettersinglebiome.client.screen.CustomFeatureEditScreen(minecraft.gui.screen(),
-			((SingleBiomeSettingsScreen) settingsScreen.get()).worldContext(), null, feature -> {})));
+			((SingleBiomeSettingsScreen) settingsScreen.get()).worldContext(),
+			((SingleBiomeSettingsScreen) settingsScreen.get()).worldContext().worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.BIOME)
+				.getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS),
+			null, feature -> {})));
 		context.waitForScreen(com.yoyolee.bettersinglebiome.client.screen.CustomFeatureEditScreen.class);
 		context.takeScreenshot("bettersinglebiome_custom_feature_edit");
+		for (String id : java.util.List.of("trees_plains", "ore_diamond", "amethyst_geode")) {
+			context.runOnClient(minecraft -> {
+				var registries = ((SingleBiomeSettingsScreen) settingsScreen.get()).worldContext().worldgenLoadContext();
+				var feature = registries.lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE)
+					.getOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.PLACED_FEATURE,
+						net.minecraft.resources.Identifier.withDefaultNamespace(id)));
+				minecraft.gui.setScreen(new com.yoyolee.bettersinglebiome.client.screen.FeaturePreviewScreen(settingsScreen.get(), registries,
+					registries.lookupOrThrow(net.minecraft.core.registries.Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS),
+					feature.value(), net.minecraft.network.chat.Component.literal(id)));
+			});
+			context.waitFor(minecraft -> minecraft.gui.screen() instanceof com.yoyolee.bettersinglebiome.client.screen.FeaturePreviewScreen preview
+				&& preview.isReady(), 2400);
+			context.waitTicks(2);
+			context.takeScreenshot("bettersinglebiome_feature_preview_" + id);
+		}
 		context.runOnClient(minecraft -> minecraft.gui.setScreen(settingsScreen.get()));
 		context.waitForScreen(SingleBiomeSettingsScreen.class);
 
