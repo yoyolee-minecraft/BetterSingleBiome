@@ -51,7 +51,13 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 ### 浮空島
 
-整個世界變成漂浮在虛空中的島嶼，可以用滑桿調整島嶼覆蓋率、大小、高度與厚度。出生點附近一定會有一座島。島嶼的下方是碗狀，邊緣會逐漸變薄，不會出現垂直的牆面；這個模式會關閉含水層，避免虛空裡出現懸空的水和熔岩。
+整個世界變成漂浮在虛空中的島嶼，可以用滑桿調整島嶼覆蓋率、大小、高度與厚度。出生點附近一定會有一座島（在最底層）。
+
+島嶼可以分成 1 到 4 層，上下層之間的距離可以調整（新世界預設 3 層、間距 72 格）。每一層都是一份獨立的地形，用不同位置的島嶼噪聲切出島嶼，所以各層的島不會對齊，只有部分位置會上下重疊。下層的山丘碰到上層島嶼的底部之前會停住，至少留 12 格空隙，層與層不會黏成柱子；上方沒有島的地方，下層的山可以長得比上一層還高。設定畫面會限制最高一層的基準高度不超過 Y=232，留空間給山丘。0.7.x 以前建立的浮空島世界沒有這兩個設定，載入後維持單層。下圖是 x 從 -1024 到 1024、z=0 的剖面（每像素 4 格寬、半格高），三層的基準高度是 72、144、216：
+
+![浮空島剖面](docs/island_layers.png)
+
+每多一層就要多算一次地形，生成時間大約按層數增加，見下方〈效能〉。島嶼的下方是碗狀，邊緣會逐漸變薄，不會出現垂直的牆面；這個模式會關閉含水層，避免虛空裡出現懸空的水和熔岩。
 
 島嶼噪聲的做法參考了 [Aetherial Islands](https://github.com/klinbee/Aetherial-Islands)（MIT 授權，Copyright (c) 2025 Klinbee），並改成可以在設定畫面中調整數值。授權全文見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
@@ -185,7 +191,7 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
   "spawn_biomes": ["minecraft:plains"],
   "terrain_height": 1.0,
   "continent": {"radius": 1500, "falloff": 300, "roughness": 0.5, "outside": "ocean"},
-  "floating_islands": {"coverage": 0.4, "size": 1.0, "altitude": 100, "thickness": 48},
+  "floating_islands": {"coverage": 0.4, "size": 1.0, "altitude": 72, "thickness": 40, "layers": 3, "layer_spacing": 72},
   "structure_spacing": 1.0,
   "structure_set_spacing": {"minecraft:villages": 0.5}
 }
@@ -204,7 +210,7 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
 | `fluid` | `default`、`water`、`lava`、`none` |
 | `terrain_height` | 地形起伏倍率，0.1 到 4 |
 | `continent` | 單一大陸：`radius` 半徑、`falloff` 邊緣過渡寬度、`roughness` 海岸線變化 0 到 1（省略時為 0，也就是圓形）、`outside` 為 `ocean` 或 `void`。省略就沒有大陸限制 |
-| `floating_islands` | 浮空島：`coverage` 0.05 到 0.95、`size` 0.2 到 5、`altitude` 32 到 256、`thickness` 4 到 160。省略就是一般地形 |
+| `floating_islands` | 浮空島：`coverage` 0.05 到 0.95、`size` 0.2 到 5、`altitude` 32 到 256（最底層）、`thickness` 4 到 160、`layers` 1 到 4（省略為 1）、`layer_spacing` 24 到 160（省略為 64）。省略整個欄位就是一般地形 |
 | `structure_spacing` | 所有結構的間距倍率，0.1 到 8 |
 | `structure_set_spacing` | 個別結構組的間距倍率 |
 | `disabled_steps` | 生成階段名稱：`raw_generation`、`lakes`、`local_modifications`、`underground_structures`、`surface_structures`、`strongholds`、`underground_ores`、`underground_decoration`、`fluid_springs`、`vegetal_decoration`、`top_layer_modification` |
@@ -220,12 +226,13 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
 | 本模組，平原 | 15.1 ms |
 | 本模組，沙漠＋莽原＋平原 | 18.8 ms |
 | 本模組，平原＋單一大陸 | 15.0 ms |
-| 本模組，浮空島 | 9.5 ms |
+| 本模組，浮空島（1 層） | 9.5 ms |
+| 本模組，浮空島（3 層） | 約 22 ms |
 
 - 比原版單一生態域慢，主要是兩個原因：地形要投影到生態域的氣候範圍（約 3 ms），以及判斷洞穴生態域時要取樣氣候。原版單一生態域兩件事都不做，所以地形和洞穴生態域也都不會跟著生態域改變。
 - 和原版一般世界相比，單一生態域設定差不多或更快，多個生態域約慢一成。
 - 原版每生成一個區塊，會查詢周圍 17×17 個區塊的生態域，只為了知道要用哪些洞穴雕刻器。所有主世界生態域的雕刻器都一樣，所以本模組在這種情況下會跳過這些查詢；這讓平原從 18.7 ms 降到 15.1 ms。
-- 浮空島比較快，因為大部分空間是空氣，而且沒有含水層。
+- 單層浮空島比較快，因為大部分空間是空氣，而且沒有含水層。多層浮空島的每一層都是完整的一份地形，3 層大約是單層的 2.3 倍。這個數字是在另一輪測試中量到層數之間的比例，再換算成上表的基準，所以只是估計值。我試過在某一層沒有島的地方跳過那層的地形計算，但原版會先把每個格點的地形都算好再內插，跳過沒有效果。
 - 實際遊戲中，地物、結構、光照與網路占的時間也不少，這部分和原版相同，所以整體差距會比上表小。
 
 ## 開發

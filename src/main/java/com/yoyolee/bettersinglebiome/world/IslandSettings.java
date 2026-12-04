@@ -11,12 +11,20 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
 /**
  * Floating islands: the configured terrain is lifted to {@code altitude} and only kept where the island
- * noise says there is an island, with a tapering underside of up to {@code thickness} blocks.
+ * noise says there is an island, with a tapering underside of up to {@code thickness} blocks. With more
+ * than one layer, each layer is its own copy of the terrain {@code layerSpacing} blocks above the last,
+ * cut by its own island noise, so islands also hang above and below each other.
  *
  * <p>The layered top/underside idea and the island noise shape follow the Aetherial Islands data pack by
  * Klinbee (MIT License, https://github.com/klinbee/Aetherial-Islands).
  */
-public record IslandSettings(Holder.Reference<NormalNoise> noise, float coverage, float size, int altitude, int thickness) {
+public record IslandSettings(
+	Holder.Reference<NormalNoise> noise, float coverage, float size, int altitude, int thickness, int layers, int layerSpacing
+) {
+	public static final int MAX_LAYERS = 4;
+	/** Highest base height the GUI allows for the top layer, leaving room for hills below the build limit. */
+	public static final int MAX_TOP_ALTITUDE = 232;
+
 	public static final ResourceKey<NormalNoise> NOISE = ResourceKey.create(Registries.NOISE, BetterSingleBiome.id("islands"));
 
 	public static final Codec<IslandSettings> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -24,14 +32,27 @@ public record IslandSettings(Holder.Reference<NormalNoise> noise, float coverage
 		Codec.floatRange(0.05F, 0.95F).optionalFieldOf("coverage", 0.4F).forGetter(IslandSettings::coverage),
 		Codec.floatRange(0.2F, 5.0F).optionalFieldOf("size", 1.0F).forGetter(IslandSettings::size),
 		Codec.intRange(32, 256).optionalFieldOf("altitude", 100).forGetter(IslandSettings::altitude),
-		Codec.intRange(4, 160).optionalFieldOf("thickness", 48).forGetter(IslandSettings::thickness)
+		Codec.intRange(4, 160).optionalFieldOf("thickness", 48).forGetter(IslandSettings::thickness),
+		// Missing in 0.7.0 and older worlds: those keep a single layer.
+		Codec.intRange(1, MAX_LAYERS).optionalFieldOf("layers", 1).forGetter(IslandSettings::layers),
+		Codec.intRange(24, 160).optionalFieldOf("layer_spacing", 64).forGetter(IslandSettings::layerSpacing)
 	).apply(i, IslandSettings::new));
 
 	public static IslandSettings defaults(final Holder.Reference<NormalNoise> noise) {
-		return new IslandSettings(noise, 0.4F, 1.0F, 100, 48);
+		// New worlds get three layers; worlds saved without the field keep one (see the codec).
+		return new IslandSettings(noise, 0.4F, 1.0F, 72, 40, 3, 72);
 	}
 
 	public IslandSettings with(final float coverage, final float size, final int altitude, final int thickness) {
-		return new IslandSettings(this.noise, coverage, size, altitude, thickness);
+		return new IslandSettings(this.noise, coverage, size, altitude, thickness, this.layers, this.layerSpacing);
+	}
+
+	public IslandSettings withLayers(final int layers, final int layerSpacing) {
+		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, layers, layerSpacing);
+	}
+
+	/** Base height of a layer: layer 0 is the lowest and holds the spawn island. */
+	public int layerAltitude(final int layer) {
+		return this.altitude + layer * this.layerSpacing;
 	}
 }

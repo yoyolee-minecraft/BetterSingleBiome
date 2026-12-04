@@ -682,7 +682,7 @@ public class SingleBiomeGameTests {
 		double previousLand = -1;
 		for (float coverage : new float[]{0.25F, 0.6F}) {
 			SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
-			builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(coverage, 1.0F, 100, 48));
+			builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(coverage, 1.0F, 100, 48).withLayers(1, 64));
 			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
 			RandomState randomState = randomState(helper, generator);
 			int land = 0, columns = 0;
@@ -713,6 +713,64 @@ public class SingleBiomeGameTests {
 			}
 			check(helper, spawnLand, "There must be an island at the spawn");
 		}
+		helper.succeed();
+	}
+
+	@GameTest
+	public void floatingIslandLayers(final GameTestHelper helper) {
+		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
+			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
+		com.yoyolee.bettersinglebiome.world.IslandSettings islands = com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise);
+		check(helper, islands.layers() == 3, "New worlds should get three layers");
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
+		builder.islands = Optional.of(islands);
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		RandomState randomState = randomState(helper, generator);
+		int columns = 0, stacked = 0;
+		int[] landPerLayer = new int[islands.layers()];
+		String render = System.getenv("BSB_RENDER_DIR");
+		int width = 1024;
+		java.awt.image.BufferedImage image = render == null ? null : new java.awt.image.BufferedImage(width / 2, 384, java.awt.image.BufferedImage.TYPE_INT_RGB);
+		for (int x = -width; x < width; x += render == null ? 32 : 4) {
+			for (int z = render == null ? -2048 : 0; z < (render == null ? 2048 : 1); z += 32) {
+				NoiseColumn column = generator.getBaseColumn(x, z, HEIGHT, randomState);
+				// Solid runs separated by at least 8 blocks of air count as separate islands.
+				int runs = 0, gap = 8;
+				boolean[] layerHit = new boolean[islands.layers()];
+				for (int y = -64; y < 320; y++) {
+					BlockState state = column.getBlock(y);
+					boolean solid = !state.isAir() && state.getFluidState().isEmpty();
+					if (image != null) {
+						image.setRGB((x + width) / 4, 319 - y, solid ? 0x6a8a4a : state.isAir() ? 0xb0d0ff : 0x3355ff);
+					}
+					if (solid) {
+						if (gap >= 8) runs++;
+						gap = 0;
+						for (int layer = 0; layer < islands.layers(); layer++) {
+							layerHit[layer] |= Math.abs(y - islands.layerAltitude(layer)) <= 6;
+						}
+					} else {
+						gap++;
+					}
+				}
+				columns++;
+				if (runs >= 2) stacked++;
+				for (int layer = 0; layer < islands.layers(); layer++) {
+					if (layerHit[layer]) landPerLayer[layer]++;
+				}
+			}
+		}
+		if (image != null) {
+			try {
+				javax.imageio.ImageIO.write(image, "png", new java.io.File(render, "island_layers.png"));
+			} catch (java.io.IOException e) {
+				throw new java.io.UncheckedIOException(e);
+			}
+		}
+		for (int layer = 0; layer < islands.layers(); layer++) {
+			check(helper, landPerLayer[layer] > columns * 0.08, "Layer " + layer + " has too little land: " + landPerLayer[layer] + "/" + columns);
+		}
+		check(helper, stacked > columns * 0.03, "Islands should hang above each other somewhere: " + stacked + "/" + columns);
 		helper.succeed();
 	}
 

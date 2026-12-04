@@ -54,7 +54,7 @@ public abstract class ChunkGeneratorMixin {
 		}
 		// No structures over the void between floating islands.
 		if (config != null && config.islands().isPresent() && randomState.sampleBlockValueUncached(
-			com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.islandMask(config.islands().get()),
+			com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.islandMaskAnyLayer(config.islands().get()),
 			sourceChunkPos.getMiddleBlockX(), 0, sourceChunkPos.getMiddleBlockZ()) <= 0.05F) {
 			cir.setReturnValue(false);
 			return;

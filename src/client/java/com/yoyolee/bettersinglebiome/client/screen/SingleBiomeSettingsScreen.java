@@ -386,10 +386,32 @@ public class SingleBiomeSettingsScreen extends Screen {
 			}
 		};
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.size"), size));
+		// The three height sliders limit each other so the top layer stays below MAX_TOP_ALTITUDE.
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.altitude"),
-			blockSlider(48, 200, islands.altitude(), value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), value, i.thickness())))));
+			limitedBlockSlider(48, 200, islands.altitude(),
+				() -> IslandSettings.MAX_TOP_ALTITUDE - (this.islandsOr(IslandSettings::layers) - 1) * this.islandsOr(IslandSettings::layerSpacing),
+				value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), value, i.thickness())))));
+		RangeSlider layers = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), 1, IslandSettings.MAX_LAYERS, islands.layers(), () -> 1,
+			() -> 1 + Math.floorDiv(IslandSettings.MAX_TOP_ALTITUDE - this.islandsOr(IslandSettings::altitude), this.islandsOr(IslandSettings::layerSpacing)),
+			value -> this.updateIslands(i -> i.withLayers((int) Math.round(value), i.layerSpacing()))) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.literal(Integer.toString(Math.round(this.currentValue()))));
+			}
+		};
+		layers.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.islands.layers.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.layers"), layers));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.layer_spacing"),
+			limitedBlockSlider(24, 160, islands.layerSpacing(),
+				() -> this.islandsOr(IslandSettings::layers) <= 1 ? 160
+					: Math.floorDiv(IslandSettings.MAX_TOP_ALTITUDE - this.islandsOr(IslandSettings::altitude), this.islandsOr(IslandSettings::layers) - 1),
+				value -> this.updateIslands(i -> i.withLayers(i.layers(), value)))));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.thickness"),
 			blockSlider(8, 128, islands.thickness(), value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), i.altitude(), value)))));
+	}
+
+	private int islandsOr(final java.util.function.ToIntFunction<IslandSettings> getter) {
+		return this.config.islands.map(getter::applyAsInt).orElse(0);
 	}
 
 	private void updateIslands(final java.util.function.UnaryOperator<IslandSettings> change) {
@@ -433,6 +455,18 @@ public class SingleBiomeSettingsScreen extends Screen {
 	}
 
 	/** Slider for a distance in blocks, shown as a whole number. */
+	private static RangeSlider limitedBlockSlider(
+		final int min, final int max, final int value, final java.util.function.IntSupplier upper, final java.util.function.IntConsumer setter
+	) {
+		return new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), min, max, value, () -> min, () -> Math.max(min, upper.getAsInt()),
+			v -> setter.accept((int) Math.round(v))) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.translatable("bettersinglebiome.blocks_count", Math.round(this.currentValue())));
+			}
+		};
+	}
+
 	private static RangeSlider blockSlider(final int min, final int max, final int value, final java.util.function.IntConsumer setter) {
 		return new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), min, max, value, () -> min, () -> max, v -> setter.accept((int) Math.round(v))) {
 			@Override
