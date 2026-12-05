@@ -1303,6 +1303,80 @@ public class SingleBiomeGameTests {
 	}
 
 	@GameTest(maxTicks = 2400)
+	public void featureTreeEditsStayValid(final GameTestHelper helper) {
+		RegistryAccess registries = registries(helper);
+		RegistryOps<JsonElement> ops = registries.createSerializationContext(JsonOps.INSTANCE);
+		java.util.function.Predicate<JsonElement> valid = json -> PlacedFeature.DIRECT_CODEC.parse(ops, json).error().isEmpty();
+		JsonElement oak = com.yoyolee.bettersinglebiome.custom.FeatureJson.inline(registries, Identifier.withDefaultNamespace("oak_checked")).orElseThrow();
+		helper.assertTrue(oak.getAsJsonObject().get("feature").isJsonObject(), "The configured feature should be written out");
+		helper.assertTrue(valid.test(oak), "The inlined oak should be valid: " + oak);
+		List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> trunk = List.of(
+			new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("feature"),
+			new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("trunk_provider"));
+		helper.assertTrue(com.yoyolee.bettersinglebiome.custom.FeatureJson.isBlockState(com.yoyolee.bettersinglebiome.custom.FeatureJson.get(oak, trunk)),
+			"The oak trunk should be a block state: " + oak);
+		JsonElement birchTrunk = com.yoyolee.bettersinglebiome.custom.FeatureJson.setBlock(oak, trunk, Identifier.withDefaultNamespace("birch_log"));
+		helper.assertTrue(valid.test(birchTrunk), "A new trunk block should stay valid");
+		List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> sapling = List.of(new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("placement"),
+			new com.yoyolee.bettersinglebiome.custom.FeatureJson.Index(0), new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("predicate"),
+			new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("state"));
+		JsonElement birchSapling = com.yoyolee.bettersinglebiome.custom.FeatureJson.setBlock(birchTrunk, sapling, Identifier.withDefaultNamespace("birch_sapling"));
+		helper.assertTrue(com.yoyolee.bettersinglebiome.custom.FeatureJson.get(birchSapling, sapling).isJsonPrimitive() && valid.test(birchSapling),
+			"A block written as an id should stay an id");
+		PlacedFeature parsed = PlacedFeature.DIRECT_CODEC.parse(ops, birchTrunk).getOrThrow();
+		String reencoded = PlacedFeature.DIRECT_CODEC.encodeStart(ops, parsed).getOrThrow().toString();
+		helper.assertTrue(reencoded.contains("birch_log") && !reencoded.contains("oak_log"), "The trunk should be birch: " + reencoded);
+
+		var examples = com.yoyolee.bettersinglebiome.custom.FeatureJson.Examples.of(registries);
+		List<String> trunkPlacers = examples.types("trunk_placer");
+		helper.assertTrue(trunkPlacers.contains("minecraft:straight_trunk_placer") && trunkPlacers.contains("minecraft:fancy_trunk_placer"),
+			"Trunk placer types should come from the game's trees: " + trunkPlacers);
+		List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> placer = List.of(
+			new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("feature"),
+			new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("trunk_placer"));
+		for (String type : trunkPlacers) {
+			JsonElement switched = com.yoyolee.bettersinglebiome.custom.FeatureJson.set(birchTrunk, placer, examples.example("trunk_placer", type).orElseThrow());
+			helper.assertTrue(valid.test(switched), "Switching the trunk placer to " + type + " should stay valid");
+		}
+		helper.assertTrue(examples.types("feature").contains("minecraft:ore"), "Feature types should be listed");
+		helper.assertTrue(examples.types("placement").contains("minecraft:count"), "Placement types should be listed");
+
+		JsonElement trees = com.yoyolee.bettersinglebiome.custom.FeatureJson.inline(registries, Identifier.withDefaultNamespace("trees_plains")).orElseThrow();
+		helper.assertTrue(valid.test(trees), "The inlined plains trees should be valid");
+		List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> reference = findReference(registries, trees, List.of());
+		helper.assertTrue(reference != null, "The plains trees should refer to another feature: " + trees);
+		JsonElement expanded = com.yoyolee.bettersinglebiome.custom.FeatureJson.expand(registries, trees, reference, valid).orElseThrow();
+		helper.assertTrue(com.yoyolee.bettersinglebiome.custom.FeatureJson.get(expanded, reference).isJsonObject(), "The reference should be written out");
+		helper.assertTrue(valid.test(expanded), "The expanded trees should be valid");
+		helper.succeed();
+	}
+
+	private static List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> findReference(
+		final RegistryAccess registries, final JsonElement json, final List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> path
+	) {
+		if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isString() && !path.isEmpty()
+			&& com.yoyolee.bettersinglebiome.custom.FeatureJson.fieldName(path).startsWith("feature")
+			&& com.yoyolee.bettersinglebiome.custom.FeatureJson.isFeatureReference(registries, json.getAsString())) {
+			return path;
+		}
+		List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> found = null;
+		if (json.isJsonObject()) {
+			for (var entry : json.getAsJsonObject().entrySet()) {
+				List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> next = new java.util.ArrayList<>(path);
+				next.add(new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key(entry.getKey()));
+				found = found != null ? found : findReference(registries, entry.getValue(), next);
+			}
+		} else if (json.isJsonArray()) {
+			for (int i = 0; i < json.getAsJsonArray().size(); i++) {
+				List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> next = new java.util.ArrayList<>(path);
+				next.add(new com.yoyolee.bettersinglebiome.custom.FeatureJson.Index(i));
+				found = found != null ? found : findReference(registries, json.getAsJsonArray().get(i), next);
+			}
+		}
+		return found;
+	}
+
+	@GameTest(maxTicks = 2400)
 	public void featurePreviewShapes(final GameTestHelper helper) {
 		RegistryAccess registries = registries(helper);
 		RegistryOps<JsonElement> ops = registries.createSerializationContext(JsonOps.INSTANCE);

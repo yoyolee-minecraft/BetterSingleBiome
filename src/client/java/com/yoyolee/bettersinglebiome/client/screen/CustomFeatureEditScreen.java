@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.yoyolee.bettersinglebiome.custom.FeatureChanges;
+import com.yoyolee.bettersinglebiome.custom.FeatureJson;
 import com.yoyolee.bettersinglebiome.custom.FeatureTemplate;
 import java.util.ArrayList;
 import java.util.List;
@@ -243,6 +244,25 @@ public class CustomFeatureEditScreen extends SearchableListScreen {
 	}
 
 	private void addJsonRows(final List<RowList.Row> rows) {
+		Button start = Button.builder(Component.translatable("bettersinglebiome.feature_tree.start"), button ->
+			this.minecraft.gui.setScreen(new IdPickerScreen(this, Component.translatable("bettersinglebiome.custom_features.pick_feature"),
+				this.context.worldgenLoadContext().lookupOrThrow(Registries.PLACED_FEATURE).listElementIds().map(key -> key.identifier()).sorted().toList(),
+				id -> FeatureJson.inline(this.context.worldgenLoadContext(), id).ifPresent(value -> {
+					this.json = Optional.of(value);
+					if (this.name.isBlank()) {
+						this.name = FeatureListScreen.shortId(id);
+					}
+					this.check(false);
+				})))).width(RowList.WIDGET_WIDTH / 2 - 2).build();
+		start.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.start.tooltip")));
+		Button tree = Button.builder(Component.translatable("bettersinglebiome.feature_tree.button"), button ->
+			this.json.ifPresent(value -> this.minecraft.gui.setScreen(new FeatureTreeScreen(this, this.context, this.base, value, edited -> {
+				this.json = Optional.of(edited);
+				this.check(false);
+			})))).width(RowList.WIDGET_WIDTH / 2 - 2).build();
+		tree.active = this.json.isPresent();
+		tree.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.button.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.feature_tree.source"), start, tree));
 		rows.add(RowList.row(this.font, Component.empty(), Button.builder(Component.translatable("bettersinglebiome.custom_features.paste"), button -> {
 			this.paste(this.minecraft.keyboardHandler.getClipboard());
 			this.refreshRows();
