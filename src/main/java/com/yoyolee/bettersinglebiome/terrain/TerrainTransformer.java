@@ -107,7 +107,7 @@ public final class TerrainTransformer {
 			}
 			IslandWater.Layer waterLayer = null;
 			if (water) {
-				waterLayer = IslandWater.layer(config.islands().get(), layer, masks.get(layer), surface, names, "islands/layer_" + layer);
+				waterLayer = IslandWater.layer(config.islands().get(), layer, masks.get(layer), layerRewriter.rewrite(router.depth()), names, "islands/layer_" + layer);
 				waterLayers.add(waterLayer);
 			}
 			DensityFunction density = islandShape(config, layer, masks, waterLayer,
@@ -119,7 +119,7 @@ public final class TerrainTransformer {
 			// The lowest estimate, so surface rules still treat the lower layers' tops as surface.
 			surfaceLevel = surfaceLevel == null ? surface : DensityFunctions.min(surfaceLevel, surface);
 		}
-		BiomeClimate climate = biomeClimate(config, router, scaler, projected, rewriter.rewrite(router.depth()), masks, coastDistance, names);
+		BiomeClimate climate = biomeClimate(config, router, scaler, projected, rewriter.rewrite(router.depth()), masks, coastDistance, waterLayers, names);
 		NoiseRouter newRouter = new NoiseRouter(
 			climate.temperature, climate.vegetation, climate.continents, climate.erosion, climate.depth, climate.ridges, surfaceLevel, finalDensity
 		);
@@ -249,7 +249,7 @@ public final class TerrainTransformer {
 	private static BiomeClimate biomeClimate(
 		final SingleBiomeConfig config, final NoiseRouter router, final @org.jspecify.annotations.Nullable ClimateScaler scaler,
 		final DensityFunction @org.jspecify.annotations.Nullable [] projected, final DensityFunction depth, final List<DensityFunction> masks,
-		final @org.jspecify.annotations.Nullable DensityFunction coastDistance, final NamedFunctions names
+		final @org.jspecify.annotations.Nullable DensityFunction coastDistance, final List<IslandWater.Layer> waterLayers, final NamedFunctions names
 	) {
 		java.util.function.UnaryOperator<DensityFunction> scale = scaler == null ? f -> f : scaler::rewrite;
 		DensityFunction t = scale.apply(router.temperature());
@@ -274,8 +274,19 @@ public final class TerrainTransformer {
 				DensityFunction outside = DensityFunctions.add(coastDistance, DensityFunctions.constant(-config.continent().get().edge()));
 				voidness = voidness == null ? outside : DensityFunctions.max(voidness, outside);
 			}
+			DensityFunction wet = null;
+			DensityFunction sea = null;
+			if (com.yoyolee.bettersinglebiome.world.BiomeLayout.usesWaterBiomes(config) && !waterLayers.isEmpty()) {
+				for (int i = 0; i < waterLayers.size(); i++) {
+					IslandWater.Layer layer = waterLayers.get(i);
+					DensityFunction layerWet = names.name("biomes/layer_" + i + "/wet", IslandWater.biomeWetness(layer));
+					DensityFunction layerSea = DensityFunctions.mul(layerWet, IslandWater.seaFraction(layer));
+					wet = wet == null ? layerWet : DensityFunctions.max(wet, layerWet);
+					sea = sea == null ? layerSea : DensityFunctions.max(sea, layerSea);
+				}
+			}
 			codedDepth = names.name("biomes/depth_code", com.yoyolee.bettersinglebiome.world.BiomeLayout.depthCode(
-				config, new DensityFunction[] {t, h, c, e, depth, w}, voidness));
+				config, new DensityFunction[] {t, h, c, e, depth, w}, voidness, wet, sea));
 		}
 		if (!com.yoyolee.bettersinglebiome.world.BiomeLayout.terrainShaped(config)) {
 			return new BiomeClimate(t, h, c, e, codedDepth, w);

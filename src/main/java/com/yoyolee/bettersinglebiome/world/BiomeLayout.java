@@ -13,6 +13,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunctions;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import org.jspecify.annotations.Nullable;
@@ -39,6 +40,11 @@ import org.jspecify.annotations.Nullable;
 public final class BiomeLayout {
 	/** Depth code of the void between islands or outside a void continent. */
 	public static final float VOID_CODE = -2.0F;
+	/** Depth codes of island water: lakes and rivers, and seas. Far from every other code, so an exact match always wins. */
+	public static final float RIVER_CODE = -1.25F;
+	public static final float OCEAN_CODE = -1.6F;
+	/** Vanilla's temperature boundaries between frozen, cold, temperate, lukewarm and warm. */
+	private static final float[] TEMPERATURE_BOUNDS = {-0.45F, -0.15F, 0.2F, 0.55F};
 	/** Island mask below this is void (land starts at 0; a little room keeps biome blending off the rims). */
 	public static final float VOID_MASK = -0.03F;
 	private static final float STEEP = 10000.0F;
@@ -61,12 +67,76 @@ public final class BiomeLayout {
 
 	/** The world has one biome everywhere: a fixed biome source does. */
 	public static boolean isFixed(final SingleBiomeConfig config) {
-		return config.biomes().size() == 1 && config.caveBiomes().isEmpty() && !needsVoidBiome(config);
+		return config.biomes().size() == 1 && config.caveBiomes().isEmpty() && !needsVoidBiome(config) && !usesWaterBiomes(config);
+	}
+
+	/** Island lakes and rivers get a river biome and seas an ocean biome. */
+	public static boolean usesWaterBiomes(final SingleBiomeConfig config) {
+		return config.islands().filter(islands -> islands.water() && islands.taperedEdges() && islands.waterBiomes()).isPresent();
+	}
+
+	/** The vanilla water biomes island water can get. */
+	public record WaterBiomes(
+		Holder<Biome> river, Holder<Biome> frozenRiver, Holder<Biome> frozenOcean, Holder<Biome> coldOcean, Holder<Biome> ocean,
+		Holder<Biome> lukewarmOcean, Holder<Biome> warmOcean
+	) {
+		public static WaterBiomes resolve(final net.minecraft.core.HolderGetter<Biome> biomes) {
+			return new WaterBiomes(biomes.getOrThrow(Biomes.RIVER), biomes.getOrThrow(Biomes.FROZEN_RIVER), biomes.getOrThrow(Biomes.FROZEN_OCEAN),
+				biomes.getOrThrow(Biomes.COLD_OCEAN), biomes.getOrThrow(Biomes.OCEAN), biomes.getOrThrow(Biomes.LUKEWARM_OCEAN), biomes.getOrThrow(Biomes.WARM_OCEAN));
+		}
+
+		/** Oceans from frozen to warm. */
+		List<Holder<Biome>> oceans() {
+			return List.of(this.frozenOcean, this.coldOcean, this.ocean, this.lukewarmOcean, this.warmOcean);
+		}
+
+		/** Rivers from frozen to warm, as for {@link #oceans}. */
+		List<Holder<Biome>> rivers() {
+			return List.of(this.frozenRiver, this.river, this.river, this.river, this.river);
+		}
+	}
+
+	/**
+	 * Temperature band (0 frozen to 4 warm) of a world with a single surface biome: from the biome's own
+	 * temperature, since the world's temperature noise says nothing about it.
+	 */
+	private static int temperatureBand(final Holder<Biome> biome) {
+		float temperature = biome.value().getBaseTemperature();
+		return temperature < 0.15F ? 0 : temperature < 0.5F ? 1 : temperature < 0.9F ? 2 : temperature < 1.5F ? 3 : 4;
+	}
+
+	/** Water biome entries: by temperature like vanilla, or the one band that fits a single surface biome. */
+	private static void waterEntries(final SingleBiomeConfig config, final WaterBiomes water, final List<Pair<Climate.ParameterPoint, Holder<Biome>>> result) {
+		Climate.Parameter full = Climate.Parameter.span(-2.0F, 2.0F);
+		for (int code = 0; code < 2; code++) {
+			List<Holder<Biome>> bands = code == 0 ? water.rivers() : water.oceans();
+			Climate.Parameter depth = Climate.Parameter.point(code == 0 ? RIVER_CODE : OCEAN_CODE);
+			if (config.biomes().size() == 1) {
+				result.add(Pair.of(Climate.parameters(full, full, full, full, depth, full, 0.0F), bands.get(temperatureBand(config.biome()))));
+				continue;
+			}
+			for (int band = 0; band < bands.size(); band++) {
+				float min = band == 0 ? -2.0F : TEMPERATURE_BOUNDS[band - 1];
+				float max = band == bands.size() - 1 ? 2.0F : TEMPERATURE_BOUNDS[band];
+				result.add(Pair.of(Climate.parameters(Climate.Parameter.span(min, max), full, full, full, depth, full, 0.0F), bands.get(band)));
+			}
+		}
+	}
+
+	/** Every biome the world's biome source can return. */
+	public static List<Holder<Biome>> worldBiomes(final SingleBiomeConfig config, final @Nullable WaterBiomes water) {
+		List<Holder<Biome>> all = new ArrayList<>(config.allBiomes());
+		if (water != null && usesWaterBiomes(config)) {
+			List<Pair<Climate.ParameterPoint, Holder<Biome>>> entries = new ArrayList<>();
+			waterEntries(config, water, entries);
+			entries.stream().map(Pair::getSecond).filter(biome -> !all.contains(biome)).forEach(all::add);
+		}
+		return all;
 	}
 
 	/** Whether the depth field carries the code described in the class comment. */
 	public static boolean usesDepthCode(final SingleBiomeConfig config) {
-		return !config.caveBiomes().isEmpty() || needsVoidBiome(config);
+		return !config.caveBiomes().isEmpty() || needsVoidBiome(config) || usesWaterBiomes(config);
 	}
 
 	/** The temperature and humidity range the surface biomes cover, for stretching (terrain shaped worlds). */
@@ -117,6 +187,13 @@ public final class BiomeLayout {
 	 * the result is not meant for {@link #isFixed} worlds (it still works for them).
 	 */
 	public static List<Pair<Climate.ParameterPoint, Holder<Biome>>> entries(final SingleBiomeConfig config, final @Nullable Holder<Biome> voidBiome) {
+		return entries(config, voidBiome, null);
+	}
+
+	/** {@link #entries(SingleBiomeConfig, Holder)} with the island water biomes, when the world has them and {@code water} is given. */
+	public static List<Pair<Climate.ParameterPoint, Holder<Biome>>> entries(
+		final SingleBiomeConfig config, final @Nullable Holder<Biome> voidBiome, final @Nullable WaterBiomes water
+	) {
 		List<Pair<Climate.ParameterPoint, Holder<Biome>>> result = new ArrayList<>();
 		Climate.Parameter full = Climate.Parameter.span(-2.0F, 2.0F);
 		Climate.Parameter surfaceDepth = Climate.Parameter.point(0.0F);
@@ -141,14 +218,23 @@ public final class BiomeLayout {
 		if (needsVoidBiome(config) && voidBiome != null) {
 			result.add(Pair.of(Climate.parameters(full, full, full, full, Climate.Parameter.point(VOID_CODE), full, 0.0F), voidBiome));
 		}
+		if (water != null && usesWaterBiomes(config)) {
+			waterEntries(config, water, result);
+		}
 		return result;
 	}
 
 	/** The biome source the world's data pack describes; {@code voidBiome} stands in for the pack's void biome. */
 	public static net.minecraft.world.level.biome.BiomeSource source(final SingleBiomeConfig config, final @Nullable Holder<Biome> voidBiome) {
+		return source(config, voidBiome, null);
+	}
+
+	public static net.minecraft.world.level.biome.BiomeSource source(
+		final SingleBiomeConfig config, final @Nullable Holder<Biome> voidBiome, final @Nullable WaterBiomes water
+	) {
 		return isFixed(config)
 			? new net.minecraft.world.level.biome.FixedBiomeSource(config.biome())
-			: net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromList(new Climate.ParameterList<>(entries(config, voidBiome)));
+			: net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromList(new Climate.ParameterList<>(entries(config, voidBiome, water)));
 	}
 
 	/** Stretches a climate value from [-1, 1] onto [min, max], as terrain shaped worlds do with temperature and humidity. */
@@ -188,8 +274,37 @@ public final class BiomeLayout {
 	 * nearer than any other cave biome's and than the surface biomes', which sit at depth 0 and 1.
 	 */
 	public static DensityFunction depthCode(
-		final SingleBiomeConfig config, final DensityFunction[] climate, final @Nullable DensityFunction voidness
+		final SingleBiomeConfig config, final DensityFunction[] rawClimate, final @Nullable DensityFunction voidness
 	) {
+		return depthCode(config, rawClimate, voidness, null, null);
+	}
+
+	/**
+	 * {@link #depthCode(SingleBiomeConfig, DensityFunction[], DensityFunction)} with island water: where
+	 * {@code wet} is 1 the code is {@link #RIVER_CODE}, or {@link #OCEAN_CODE} where {@code sea} is 1 too.
+	 */
+	public static DensityFunction depthCode(
+		final SingleBiomeConfig config, final DensityFunction[] rawClimate, final @Nullable DensityFunction voidness,
+		final @Nullable DensityFunction wet, final @Nullable DensityFunction sea
+	) {
+		DensityFunction dry = dryDepthCode(config, rawClimate, voidness);
+		if (wet == null || sea == null) {
+			return dry;
+		}
+		dry = DensityFunctions.cache(dry);
+		DensityFunction waterCode = DensityFunctions.add(DensityFunctions.constant(RIVER_CODE), DensityFunctions.mul(sea, DensityFunctions.constant(OCEAN_CODE - RIVER_CODE)));
+		return DensityFunctions.add(dry, DensityFunctions.mul(wet, DensityFunctions.sub(waterCode, dry)));
+	}
+
+	private static DensityFunction dryDepthCode(
+		final SingleBiomeConfig config, final DensityFunction[] rawClimate, final @Nullable DensityFunction voidness
+	) {
+		// Every input is read by many entries, and each score by every other cave's test: without caches a
+		// sample computes the same terrain values dozens of times.
+		DensityFunction[] climate = new DensityFunction[rawClimate.length];
+		for (int i = 0; i < climate.length; i++) {
+			climate[i] = DensityFunctions.cache(rawClimate[i]);
+		}
 		DensityFunction depth = climate[4];
 		DensityFunction surface = DensityFunctions.min(depth.square(), DensityFunctions.add(depth, DensityFunctions.constant(-1.0F)).square());
 		Map<ResourceKey<Biome>, DensityFunction> scores = new LinkedHashMap<>();
@@ -201,6 +316,8 @@ public final class BiomeLayout {
 				scores.merge(entry.getSecond(), d, DensityFunctions::min);
 			}
 		}
+		scores.replaceAll((key, score) -> DensityFunctions.cache(score));
+		surface = DensityFunctions.cache(surface);
 		DensityFunction code = DensityFunctions.constant(0.0F);
 		List<Holder<Biome>> caves = config.caveBiomes();
 		for (int i = 0; i < caves.size(); i++) {
@@ -221,6 +338,7 @@ public final class BiomeLayout {
 		if (voidness == null) {
 			return code;
 		}
+		code = DensityFunctions.cache(code);
 		// Clamped before scaling: otherwise the scale folds into an offset in the voidness, a constant too large for a data pack.
 		DensityFunction isVoid = DensityFunctions.mul(voidness.clamp(-1.0F, 1.0F), DensityFunctions.constant(STEEP)).clamp(0.0F, 1.0F);
 		return DensityFunctions.add(code, DensityFunctions.mul(isVoid, DensityFunctions.sub(DensityFunctions.constant(VOID_CODE), code)));

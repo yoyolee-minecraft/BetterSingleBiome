@@ -61,7 +61,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 		SingleBiomeConfig current = state.overworld();
 		this.config = current.toBuilder();
 		this.fitWorldHeight();
-		this.preview = new PreviewMap(context.worldgenLoadContext().lookupOrThrow(Registries.NOISE));
+		this.preview = new PreviewMap(context.worldgenLoadContext().lookupOrThrow(Registries.NOISE), context.worldgenLoadContext().lookupOrThrow(Registries.BIOME));
 		this.netherBiomes.addAll(state.nether());
 		this.endBiomes.addAll(state.end());
 	}
@@ -413,6 +413,9 @@ public class SingleBiomeSettingsScreen extends Screen {
 			CycleButton<Boolean> water = this.toggle(islands.water(), value -> this.updateIslands(i -> i.withWater(value)));
 			water.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.islands.water.tooltip")));
 			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.water"), water));
+			CycleButton<Boolean> waterBiomes = this.toggle(islands.waterBiomes(), value -> this.updateIslands(i -> i.withWaterBiomes(value)));
+			waterBiomes.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.islands.water_biomes.tooltip")));
+			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.water_biomes"), waterBiomes));
 			this.addIslandEdgeRows(rows, islands.edges());
 		}
 	}

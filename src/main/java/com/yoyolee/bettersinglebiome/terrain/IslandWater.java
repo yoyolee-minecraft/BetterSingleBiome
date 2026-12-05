@@ -37,11 +37,13 @@ public final class IslandWater {
 	/** Lake noise above this is a lake. */
 	private static final float LAKE_THRESHOLD = 0.45F;
 	/** River noise closer to zero than this is a river. */
-	private static final float RIVER_WIDTH = 0.03F;
+	private static final float RIVER_WIDTH = 0.05F;
 	/** How far below zero the wetness still raises a bank: wide enough to be at least a block wide. */
 	private static final float BANK = 0.1F;
-	/** Blocks below the water level per unit of wetness for seas. */
-	private static final float SEA_SCALE = 128.0F;
+	/** Blocks of shore height per unit of (negative) wetness: the land rises from the water about as steeply as the wetness falls. */
+	private static final float SLOPE = 384.0F;
+	/** Near an island's rim the shore slope fades out this fast, so the rim itself is not cut down. */
+	private static final float SLOPE_INSIDE = 16.0F;
 	/** Lake and river noise are multiplied by this before they become wetness. */
 	private static final float NOISE_SCALE = 0.25F;
 	/** Deepest water, in blocks. */
@@ -57,8 +59,12 @@ public final class IslandWater {
 	private IslandWater() {
 	}
 
-	/** Water of one island layer: its level, wetness (see above) and water depth in blocks. */
-	public record Layer(int level, DensityFunction wetness, DensityFunction depth) {
+	/**
+	 * Water of one island layer: its level, wetness (see above), water depth in blocks, the wetness that
+	 * shapes the shores (not limited to the island's inside), and whether the water is sea rather than a
+	 * lake or river (positive for sea).
+	 */
+	public record Layer(int level, DensityFunction wetness, DensityFunction depth, DensityFunction shore, DensityFunction sea) {
 	}
 
 	private static DensityFunction noise2d(final net.minecraft.core.Holder<net.minecraft.world.level.levelgen.synth.NormalNoise> noise, final int layer) {
@@ -68,7 +74,7 @@ public final class IslandWater {
 	}
 
 	public static Layer layer(
-		final IslandSettings islands, final int layer, final DensityFunction mask, final DensityFunction surface, final NamedFunctions names, final String path
+		final IslandSettings islands, final int layer, final DensityFunction mask, final DensityFunction terrainDepth, final NamedFunctions names, final String path
 	) {
 		int level = islands.layerAltitude(layer);
 		// Scaled down so that from one block to the next the wetness changes by less than the bank is wide.
@@ -76,19 +82,24 @@ public final class IslandWater {
 			DensityFunctions.constant(NOISE_SCALE));
 		DensityFunction river = DensityFunctions.mul(DensityFunctions.add(DensityFunctions.constant(RIVER_WIDTH), noise2d(islands.riverNoise(), layer).abs().negate()),
 			DensityFunctions.constant(NOISE_SCALE));
-		// Land that would lie below the water level anyway, by the terrain's own surface estimate. The
-		// estimate moves in steps of a noise cell (8 blocks); scaled down this far, one step stays smaller
-		// than the bank, so a step never jumps over it.
-		DensityFunction belowLevel = DensityFunctions.sub(DensityFunctions.constant(level - 2.0F), surface);
-		DensityFunction sea = DensityFunctions.mul(belowLevel, DensityFunctions.constant(1.0F / SEA_SCALE));
+		// Land that would lie below the water level anyway: the terrain's depth value at the water level.
+		// It falls by 1/128 per block upwards and is 0 about at the surface, so it is (surface - level) / 128.
+		// Unlike the surface estimate (which moves in steps of a noise cell) it changes smoothly from block to
+		// block, so sea shores do not follow the noise grid.
+		DensityFunction depthAtLevel = DensityFunctions.cache(DensityFunctions.sliceY(terrainDepth, level));
+		DensityFunction sea = DensityFunctions.add(DensityFunctions.mul(depthAtLevel, DensityFunctions.constant(-1.0F)), DensityFunctions.constant(-2.0F / 128.0F));
+		DensityFunction belowLevel = DensityFunctions.mul(sea, DensityFunctions.constant(128.0F));
 		DensityFunction inside = DensityFunctions.add(mask, DensityFunctions.constant(-islands.edges().lakeInset()));
-		DensityFunction wetness = names.name(path + "/wetness", DensityFunctions.cache(
-			DensityFunctions.min(DensityFunctions.max(DensityFunctions.max(lake, river), sea), inside)));
+		DensityFunction open = DensityFunctions.cache(DensityFunctions.max(DensityFunctions.max(lake, river), sea));
+		DensityFunction wetness = names.name(path + "/wetness", DensityFunctions.cache(DensityFunctions.min(open, inside)));
+		DensityFunction shore = names.name(path + "/shore", DensityFunctions.cache(
+			DensityFunctions.min(open, DensityFunctions.mul(inside, DensityFunctions.constant(SLOPE_INSIDE)))));
+		DensityFunction seaOverLakes = DensityFunctions.sub(sea, DensityFunctions.max(lake, river));
 		// The depth may change abruptly: under the water level a wet column is rock or water all the way.
 		DensityFunction depth = names.name(path + "/water_depth", DensityFunctions.cache(DensityFunctions.add(
 			DensityFunctions.add(DensityFunctions.mul(wetness, DensityFunctions.constant(24.0F / NOISE_SCALE)), DensityFunctions.constant(1.0F)),
 			DensityFunctions.mul(belowLevel.clamp(0.0F, 64.0F), DensityFunctions.constant(0.5F))).clamp(1.0F, MAX_DEPTH)));
-		return new Layer(level, wetness, depth);
+		return new Layer(level, wetness, depth, shore, seaOverLakes);
 	}
 
 	/**
@@ -98,6 +109,32 @@ public final class IslandWater {
 	 */
 	private static DensityFunction wet(final Layer layer) {
 		return DensityFunctions.mul(DensityFunctions.add(layer.wetness(), DensityFunctions.constant(-WET_OFFSET)), DensityFunctions.constant(STEEP));
+	}
+
+	/** Blocks above and below a layer's water level where the water's biome applies. */
+	private static final int BIOME_ABOVE = 4;
+	private static final int BIOME_BELOW = 16;
+
+	/**
+	 * 1 where a block belongs to this layer's water for the biome source: in a wet column, near the water
+	 * level (so the layers above and below keep their own biomes); 0 elsewhere.
+	 */
+	static DensityFunction biomeWetness(final Layer layer) {
+		DensityFunction y = DensityFunctions.yClampedGradient(-2048, 2048, -2048.0F, 2048.0F);
+		DensityFunction above = DensityFunctions.add(y, DensityFunctions.constant(-(layer.level() - BIOME_BELOW)));
+		DensityFunction below = DensityFunctions.add(DensityFunctions.mul(y, DensityFunctions.constant(-1.0F)), DensityFunctions.constant(layer.level() + BIOME_ABOVE));
+		DensityFunction window = DensityFunctions.min(above, below);
+		return DensityFunctions.min(wet(layer), window).clamp(0.0F, 1.0F);
+	}
+
+	/** 1 where the water is sea (land below the water level anyway), 0 where it is a lake or river. */
+	static DensityFunction seaFraction(final Layer layer) {
+		return DensityFunctions.mul(layer.sea(), DensityFunctions.constant(STEEP)).clamp(0.0F, 1.0F);
+	}
+
+	/** How far from wet a column is, by the shore wetness: 0 where wet, growing away from the water. */
+	private static DensityFunction layerShoreDryness(final Layer layer) {
+		return DensityFunctions.max(layer.shore().negate(), DensityFunctions.constant(0.0F));
 	}
 
 	/** Positive (steeply) for blocks below {@code level}, negative from {@code level} up. */
@@ -115,7 +152,13 @@ public final class IslandWater {
 		DensityFunction bank = DensityFunctions.min(DensityFunctions.add(wet, DensityFunctions.constant(BANK * STEEP)), dry);
 		DensityFunction belowWater = below(y, water.level());
 		DensityFunction belowBankTop = below(y, water.level() + 1.0F);
-		DensityFunction cut = DensityFunctions.min(shaped, DensityFunctions.max(dry, belowWater));
+		// Where it is wet the land ends one block below the water level; away from the water it may rise by
+		// about a block per block, so the shores slope instead of ending in walls.
+		DensityFunction rise = DensityFunctions.mul(layerShoreDryness(water), DensityFunctions.constant(SLOPE));
+		DensityFunction belowShore = DensityFunctions.mul(
+			DensityFunctions.add(DensityFunctions.add(rise, DensityFunctions.constant(water.level() - 0.5F)), DensityFunctions.mul(y, DensityFunctions.constant(-1.0F))),
+			DensityFunctions.constant(LEVEL_STEEPNESS));
+		DensityFunction cut = DensityFunctions.min(shaped, DensityFunctions.max(DensityFunctions.min(dry, belowShore), belowWater));
 		DensityFunction filled = DensityFunctions.max(cut, DensityFunctions.min(wet, DensityFunctions.min(belowWater, aboveUnderside)));
 		return DensityFunctions.max(filled, DensityFunctions.min(bank, DensityFunctions.min(belowBankTop, aboveUnderside)));
 	}

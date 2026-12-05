@@ -197,6 +197,7 @@ public final class WorldPack {
 		private final RegistryOps<JsonElement> ops;
 		private final Map<String, JsonElement> files = new TreeMap<>();
 		private final HolderLookup.RegistryLookup<Biome> biomes;
+		private final BiomeLayout.WaterBiomes waterBiomes;
 
 		Compiler(final State state, final HolderLookup.Provider registries, final String prefix) {
 			this.state = state;
@@ -205,6 +206,7 @@ public final class WorldPack {
 			this.prefix = prefix;
 			this.ops = registries.createSerializationContext(JsonOps.INSTANCE);
 			this.biomes = registries.lookupOrThrow(Registries.BIOME);
+			this.waterBiomes = BiomeLayout.WaterBiomes.resolve(this.biomes);
 		}
 
 		private Identifier id(final String path) {
@@ -226,7 +228,7 @@ public final class WorldPack {
 			Holder<Biome> voidBiome = BiomeLayout.needsVoidBiome(this.config) ? this.voidBiome() : null;
 			BiomeSource source = BiomeLayout.isFixed(this.config)
 				? new FixedBiomeSource(this.config.biome())
-				: MultiNoiseBiomeSource.createFromList(new Climate.ParameterList<>(BiomeLayout.entries(this.config, voidBiome)));
+				: MultiNoiseBiomeSource.createFromList(new Climate.ParameterList<>(BiomeLayout.entries(this.config, voidBiome, this.waterBiomes)));
 
 			this.biomeOverrides();
 			this.structures();
@@ -325,7 +327,7 @@ public final class WorldPack {
 			EveryLayerPlacement everyLayer = multilayer ? new EveryLayerPlacement() : null;
 			MobSpawnMerger spawns = this.config.spawnBiomes().isEmpty() ? null : new MobSpawnMerger(this.config.spawnBiomes());
 			Map<String, List<String>> tags = new LinkedHashMap<>();
-			for (Holder<Biome> biome : this.config.allBiomes()) {
+			for (Holder<Biome> biome : BiomeLayout.worldBiomes(this.config, this.waterBiomes)) {
 				Optional<ResourceKey<Biome>> key = biome.unwrapKey();
 				if (key.isEmpty()) {
 					continue;
@@ -406,7 +408,7 @@ public final class WorldPack {
 		private void structures() {
 			HolderLookup.RegistryLookup<Structure> structures = this.registries.lookupOrThrow(Registries.STRUCTURE);
 			JsonArray worldBiomes = new JsonArray();
-			this.config.allBiomes().forEach(biome -> biome.unwrapKey().ifPresent(key -> worldBiomes.add(key.identifier().toString())));
+			BiomeLayout.worldBiomes(this.config, this.waterBiomes).forEach(biome -> biome.unwrapKey().ifPresent(key -> worldBiomes.add(key.identifier().toString())));
 			structures.listElements().forEach(structure -> {
 				boolean disabled = this.config.isStructureDisabled(structure);
 				if (!disabled && !this.config.isStructureForced(structure)) {

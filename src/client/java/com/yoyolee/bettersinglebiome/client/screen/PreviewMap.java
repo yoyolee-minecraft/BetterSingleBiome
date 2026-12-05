@@ -40,6 +40,7 @@ public final class PreviewMap {
 	public static final int BLOCKS_PER_CELL = 48;
 
 	private final HolderGetter<NormalNoise> noises;
+	private final BiomeLayout.WaterBiomes water;
 	private final AtomicInteger generation = new AtomicInteger();
 	private @Nullable SingleBiomeConfig shownConfig;
 	private long shownSeed;
@@ -65,8 +66,9 @@ public final class PreviewMap {
 	private record Section(int[] colors, int rows, int top, int bottom) {
 	}
 
-	public PreviewMap(final HolderGetter<NormalNoise> noises) {
+	public PreviewMap(final HolderGetter<NormalNoise> noises, final HolderGetter<Biome> biomes) {
 		this.noises = noises;
+		this.water = BiomeLayout.WaterBiomes.resolve(biomes);
 	}
 
 	/** Starts a new computation if the configuration or seed changed. Call on the client thread. */
@@ -81,7 +83,7 @@ public final class PreviewMap {
 		this.shownSeed = seed;
 		int id = this.generation.incrementAndGet();
 		this.computing = true;
-		CompletableFuture.supplyAsync(() -> compute(config, seed, this.noises, () -> this.generation.get() != id), Util.backgroundExecutor())
+		CompletableFuture.supplyAsync(() -> compute(config, seed, this.noises, this.water, () -> this.generation.get() != id), Util.backgroundExecutor())
 			.whenComplete((result, error) -> {
 				if (this.generation.get() == id) {
 					if (result != null) {
@@ -102,7 +104,7 @@ public final class PreviewMap {
 		this.sectionComputing = true;
 		int centerX = this.sectionX;
 		int centerZ = this.sectionZ;
-		CompletableFuture.supplyAsync(() -> computeSection(config, seed, this.noises, centerX, centerZ, () -> this.sectionGeneration.get() != id),
+		CompletableFuture.supplyAsync(() -> computeSection(config, seed, this.noises, this.water, centerX, centerZ, () -> this.sectionGeneration.get() != id),
 				Util.backgroundExecutor())
 			.whenComplete((result, error) -> {
 				if (this.sectionGeneration.get() == id) {
@@ -228,15 +230,16 @@ public final class PreviewMap {
 	}
 
 	private static @Nullable Section computeSection(
-		final SingleBiomeConfig config, final long seed, final HolderGetter<NormalNoise> noises, final int centerX, final int centerZ,
+		final SingleBiomeConfig config, final long seed, final HolderGetter<NormalNoise> noises, final BiomeLayout.WaterBiomes water,
+		final int centerX, final int centerZ,
 		final java.util.function.BooleanSupplier cancelled
 	) {
 		NoiseGeneratorSettings settings = TerrainTransformer.transform(config.settings().value(), config);
 		RandomState randomState = RandomState.create(noises, seed, settings);
 		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(config.biome()), Holder.direct(settings));
 		LevelHeightAccessor bounds = LevelHeightAccessor.create(settings.noiseSettings().minY(), settings.noiseSettings().height());
-		Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-		net.minecraft.world.level.biome.BiomeResolver picker = BiomeLayout.source(config, null).createResolver(sampler);
+		Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.builder().enableCaches().build());
+		net.minecraft.world.level.biome.BiomeResolver picker = BiomeLayout.source(config, null, water).createResolver(sampler);
 		boolean islands = config.islands().isPresent();
 		int rows = bounds.getHeight() / SECTION_STEP;
 		int[] colors = new int[SECTION_COLUMNS * rows];
@@ -296,14 +299,15 @@ public final class PreviewMap {
 	}
 
 	private static int @Nullable [] compute(
-		final SingleBiomeConfig config, final long seed, final HolderGetter<NormalNoise> noises, final java.util.function.BooleanSupplier cancelled
+		final SingleBiomeConfig config, final long seed, final HolderGetter<NormalNoise> noises, final BiomeLayout.WaterBiomes water,
+		final java.util.function.BooleanSupplier cancelled
 	) {
 		NoiseGeneratorSettings settings = TerrainTransformer.transform(config.settings().value(), config);
 		RandomState randomState = RandomState.create(noises, seed, settings);
 		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(config.biome()), Holder.direct(settings));
 		LevelHeightAccessor bounds = LevelHeightAccessor.create(settings.noiseSettings().minY(), settings.noiseSettings().height());
-		Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-		net.minecraft.world.level.biome.BiomeResolver picker = BiomeLayout.source(config, null).createResolver(sampler);
+		Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.builder().enableCaches().build());
+		net.minecraft.world.level.biome.BiomeResolver picker = BiomeLayout.source(config, null, water).createResolver(sampler);
 
 		float[] heights = new float[CELLS * CELLS];
 		/** Topmost fluid over the ground: 0 none, 1 water, 2 lava. */

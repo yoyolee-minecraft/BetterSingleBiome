@@ -1720,4 +1720,59 @@ public class SingleBiomeGameTests {
 		check(helper, outsideChecked > 25 && landChecked > 5, "Too few samples: outside=" + outsideChecked + " land=" + landChecked);
 		helper.succeed();
 	}
+
+	/** Island water gets river and ocean biomes from the pack's own biome source; dry land keeps the world's biome. */
+	@GameTest(maxTicks = 24000)
+	public void islandWaterGetsWaterBiomes(final GameTestHelper helper) throws java.io.IOException {
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE))
+			.with(0.6F, 2.0F, 100, 48).withLayers(1, 72).withWater(true));
+		SingleBiomeConfig config = builder.build();
+		Loaded loaded = load(helper, config);
+		NoiseBasedChunkGenerator generator = loaded.overworld();
+		long seed = 4242L;
+		RandomState randomState = RandomState.create(loaded.registries().lookupOrThrow(Registries.NOISE), seed, generator.generatorSettings().value());
+		net.minecraft.world.level.biome.BiomeResolver resolver = generator.getBiomeSource().createResolver(randomState
+			.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build()));
+		com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain terrain = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(
+			registries(helper), config, biome(helper, Biomes.FOREST), seed);
+		int size = 384;
+		int wet = 0, wetWater = 0, dry = 0, dryWater = 0;
+		java.util.Map<String, Integer> waterKinds = new java.util.TreeMap<>();
+		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_RGB);
+		for (int x = 0; x < size; x++) {
+			for (int z = 0; z < size; z++) {
+				int bx = x - size / 2, bz = z - size / 2;
+				int y = 200;
+				while (y > -64 && terrain.get(bx, y, bz).isAir()) y--;
+				if (y <= -64) {
+					image.setRGB(x, z, 0x101018);
+					continue;
+				}
+				boolean isWet = !terrain.get(bx, y, bz).getFluidState().isEmpty();
+				Holder<Biome> biome = resolver.getNoiseBiome(bx >> 2, y >> 2, bz >> 2);
+				String name = biome.unwrapKey().map(key -> key.identifier().getPath()).orElse("?");
+				boolean waterBiome = name.contains("river") || name.contains("ocean");
+				if (isWet) {
+					wet++;
+					if (waterBiome) wetWater++;
+					waterKinds.merge(name, 1, Integer::sum);
+				} else {
+					dry++;
+					if (waterBiome) dryWater++;
+				}
+				int rgb = name.contains("ocean") ? 0x2040A0 : name.contains("river") ? 0x40A0FF : name.equals("forest") ? 0x30A030 : 0xC0C0C0;
+				if (isWet && !waterBiome) rgb = 0xFF0000;
+				image.setRGB(x, z, rgb);
+			}
+		}
+		java.io.File dir = new java.io.File("build/render");
+		dir.mkdirs();
+		javax.imageio.ImageIO.write(image, "png", new java.io.File(dir, "island_water_biomes.png"));
+		System.out.println("BSB water biomes: wet " + wetWater + "/" + wet + " dry with water biome " + dryWater + "/" + dry + " " + waterKinds);
+		check(helper, wet > 1000 && wetWater > wet * 0.9, "Water should get water biomes: " + wetWater + " of " + wet + " " + waterKinds);
+		check(helper, dryWater < dry * 0.05, "Dry land should keep its biome: " + dryWater + " of " + dry + " with a water biome");
+		check(helper, waterKinds.keySet().stream().anyMatch(name -> name.contains("river")), "No river biome: " + waterKinds);
+		helper.succeed();
+	}
 }

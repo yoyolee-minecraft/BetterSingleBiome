@@ -24,7 +24,8 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  */
 public record IslandSettings(
 	Holder.Reference<NormalNoise> noise, float coverage, float size, int altitude, int thickness, int layers, int layerSpacing,
-	boolean taperedEdges, boolean water, IslandEdges edges, Holder.Reference<NormalNoise> lakeNoise, Holder.Reference<NormalNoise> riverNoise
+	boolean taperedEdges, boolean water, IslandEdges edges, Holder.Reference<NormalNoise> lakeNoise, Holder.Reference<NormalNoise> riverNoise,
+	boolean waterBiomes
 ) {
 	public static final int MAX_LAYERS = 4;
 	/** Highest base height the GUI allows for the top layer in a normal-height world, leaving room for hills below the build limit. */
@@ -55,30 +56,37 @@ public record IslandSettings(
 		Codec.BOOL.optionalFieldOf("water", false).forGetter(IslandSettings::water),
 		IslandEdges.CODEC.optionalFieldOf("edges", IslandEdges.DEFAULT).forGetter(IslandSettings::edges),
 		RegistryOps.retrieveElement(LAKE_NOISE),
-		RegistryOps.retrieveElement(RIVER_NOISE)
+		RegistryOps.retrieveElement(RIVER_NOISE),
+		// Rivers and lakes get a river biome, seas an ocean biome (see BiomeLayout.WaterBiomes).
+		Codec.BOOL.optionalFieldOf("water_biomes", true).forGetter(IslandSettings::waterBiomes)
 	).apply(i, IslandSettings::new));
 
 	public static IslandSettings defaults(final net.minecraft.core.HolderGetter<NormalNoise> noises) {
 		// New worlds get three layers; worlds saved without the field keep one (see the codec).
 		return new IslandSettings(noises.getOrThrow(NOISE), 0.4F, 1.0F, 72, 40, 3, 72, true, true, IslandEdges.DEFAULT,
-			noises.getOrThrow(LAKE_NOISE), noises.getOrThrow(RIVER_NOISE));
+			noises.getOrThrow(LAKE_NOISE), noises.getOrThrow(RIVER_NOISE), true);
 	}
 
 	public IslandSettings with(final float coverage, final float size, final int altitude, final int thickness) {
-		return new IslandSettings(this.noise, coverage, size, altitude, thickness, this.layers, this.layerSpacing, this.taperedEdges, this.water, this.edges, this.lakeNoise, this.riverNoise);
+		return new IslandSettings(this.noise, coverage, size, altitude, thickness, this.layers, this.layerSpacing, this.taperedEdges, this.water, this.edges, this.lakeNoise, this.riverNoise, this.waterBiomes);
 	}
 
 	public IslandSettings withLayers(final int layers, final int layerSpacing) {
-		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, layers, layerSpacing, this.taperedEdges, this.water, this.edges, this.lakeNoise, this.riverNoise);
+		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, layers, layerSpacing, this.taperedEdges, this.water, this.edges, this.lakeNoise, this.riverNoise, this.waterBiomes);
 	}
 
 	public IslandSettings withWater(final boolean water) {
-		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, this.layers, this.layerSpacing, this.taperedEdges, water, this.edges, this.lakeNoise, this.riverNoise);
+		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, this.layers, this.layerSpacing, this.taperedEdges, water, this.edges, this.lakeNoise, this.riverNoise, this.waterBiomes);
 	}
 
 	public IslandSettings withEdges(final IslandEdges edges) {
 		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, this.layers, this.layerSpacing, this.taperedEdges, this.water,
-			edges, this.lakeNoise, this.riverNoise);
+			edges, this.lakeNoise, this.riverNoise, this.waterBiomes);
+	}
+
+	public IslandSettings withWaterBiomes(final boolean waterBiomes) {
+		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, this.layers, this.layerSpacing, this.taperedEdges, this.water,
+			this.edges, this.lakeNoise, this.riverNoise, waterBiomes);
 	}
 
 	/** Base height of a layer: layer 0 is the lowest and holds the spawn island. */

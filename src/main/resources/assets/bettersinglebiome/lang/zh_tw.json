@@ -161,6 +161,8 @@
 	"bettersinglebiome.islands.thickness": "島底深度",
 	"bettersinglebiome.islands.water": "島上水域",
 	"bettersinglebiome.islands.water.tooltip": "在島嶼內部生成湖泊、河流與海，水位固定在該層的基準高度。湖泊和河流由各自的噪聲決定，地形低於水位的地方成為海。水域周圍一定有一圈高出水面一格的岸，水不會流出島外，洞穴雕刻器會關閉以免挖穿湖底。",
+	"bettersinglebiome.islands.water_biomes": "水域生態域",
+	"bettersinglebiome.islands.water_biomes.tooltip": "湖泊與河流使用河流生態域，海使用海洋生態域（依溫度從寒凍到溫暖），會有它們自己的植物、生物與結構。只在開啟島上水域時有效。",
 	"bettersinglebiome.islands.layers": "島嶼層數",
 	"bettersinglebiome.islands.layers.tooltip": "上下疊幾層島嶼。每層的島嶼分布各自獨立，所以只有部分位置會上下重疊。",
 	"bettersinglebiome.islands.layer_spacing": "層間距",

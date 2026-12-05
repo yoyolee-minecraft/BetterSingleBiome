@@ -161,6 +161,8 @@
 	"bettersinglebiome.islands.thickness": "Underside depth",
 	"bettersinglebiome.islands.water": "Water on islands",
 	"bettersinglebiome.islands.water.tooltip": "Lakes, rivers and seas inside the islands, at a fixed water level: the layer's base height. Lakes and rivers follow noises of their own, and land that would lie below the water level becomes sea. A bank one block above the water always surrounds it, so nothing spills off the island; cave carvers are turned off so they cannot cut through lake beds.",
+	"bettersinglebiome.islands.water_biomes": "Water biomes",
+	"bettersinglebiome.islands.water_biomes.tooltip": "Lakes and rivers become river biomes and seas ocean biomes (frozen to warm, by temperature), with their own plants, mobs and structures. Only with island water.",
 	"bettersinglebiome.islands.layers": "Island layers",
 	"bettersinglebiome.islands.layers.tooltip": "How many layers of islands hang above each other. Each layer has its own island pattern, so islands overlap only here and there.",
 	"bettersinglebiome.islands.layer_spacing": "Layer spacing",
