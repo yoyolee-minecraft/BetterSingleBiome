@@ -41,6 +41,7 @@ public class FeatureTreeScreen extends SearchableListScreen {
 	private final Consumer<JsonElement> onDone;
 	private final Set<List<FeatureJson.Step>> collapsed = new HashSet<>();
 	private JsonElement json;
+	private Part part = Part.FEATURE;
 	private Component status = Component.empty();
 	private FeatureJson.@Nullable Examples examples;
 
@@ -81,11 +82,47 @@ public class FeatureTreeScreen extends SearchableListScreen {
 		this.refreshRows();
 	}
 
+	/** The two halves of a placed feature: what is placed, and where and how often. */
+	private enum Part {
+		FEATURE("feature"),
+		PLACEMENT("placement");
+
+		private final String key;
+
+		Part(final String key) {
+			this.key = key;
+		}
+
+		List<FeatureJson.Step> path() {
+			return List.of(new FeatureJson.Key(this.key));
+		}
+	}
+
 	@Override
 	protected List<RowList.Row> buildRows(final String filter) {
 		List<RowList.Row> rows = new ArrayList<>();
+		List<AbstractWidget> tabs = new ArrayList<>();
+		for (Part part : Part.values()) {
+			Button tab = Button.builder(Component.translatable("bettersinglebiome.feature_tree.part." + part.key), button -> {
+				this.part = part;
+				this.refreshRows();
+			}).width(RowList.WIDGET_WIDTH - 2).build();
+			tab.active = this.part != part;
+			tabs.add(tab);
+		}
+		rows.add(RowList.row(this.font, Component.empty(), tabs.toArray(AbstractWidget[]::new)));
+		rows.addAll(RowList.message(this.font, Component.translatable("bettersinglebiome.feature_tree.part." + this.part.key + ".help")
+			.withStyle(ChatFormatting.GRAY)));
 		rows.addAll(RowList.message(this.font, this.status));
-		this.addNode(rows, filter, List.of(), null, this.json, 0);
+		JsonElement root = FeatureJson.get(this.json, this.part.path());
+		if (this.part == Part.FEATURE) {
+			this.addFeatureRows(rows, root);
+		} else {
+			this.addPlacementRows(rows, root);
+		}
+		if (root != null && !root.isJsonPrimitive()) {
+			this.addNode(rows, filter, this.part.path(), null, root, 0);
+		}
 		Button preview = Button.builder(Component.translatable("bettersinglebiome.feature_preview.button"), button -> this.preview()).width(68).build();
 		rows.add(RowList.row(this.font, Component.empty(),
 			Button.builder(Component.translatable("bettersinglebiome.custom_features.check"), button -> {
@@ -94,6 +131,68 @@ public class FeatureTreeScreen extends SearchableListScreen {
 			}).width(68).build(),
 			preview));
 		return rows;
+	}
+
+	private List<Identifier> configuredFeatures() {
+		return this.context.worldgenLoadContext().lookupOrThrow(net.minecraft.core.registries.Registries.FEATURE).listElementIds()
+			.map(key -> key.identifier()).sorted().toList();
+	}
+
+	/** The feature itself: a registered one by name, or written out to edit. */
+	private void addFeatureRows(final List<RowList.Row> rows, final @Nullable JsonElement feature) {
+		boolean reference = feature != null && feature.isJsonPrimitive();
+		Button pick = Button.builder(Component.literal(reference ? FeatureListScreen.shortId(Identifier.parse(feature.getAsString()))
+				: Component.translatable("bettersinglebiome.feature_tree.pick_feature").getString()), button ->
+			this.minecraft.gui.setScreen(new IdPickerScreen(this, Component.translatable("bettersinglebiome.custom_features.pick_feature"),
+				this.configuredFeatures(), id -> this.change(FeatureJson.set(this.json, Part.FEATURE.path(), new JsonPrimitive(id.toString()))))))
+			.width(RowList.WIDGET_WIDTH / 2 - 2).build();
+		pick.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.pick_feature.tooltip")));
+		Button expand = Button.builder(Component.translatable("bettersinglebiome.feature_tree.expand"), button ->
+			FeatureJson.expand(this.context.worldgenLoadContext(), this.json, Part.FEATURE.path(), candidate -> this.parse(candidate).error().isEmpty())
+				.ifPresent(this::change)).width(RowList.WIDGET_WIDTH / 2 - 2).build();
+		expand.active = reference;
+		expand.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.expand.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.feature_tree.feature"), pick, expand));
+		if (!reference && feature != null) {
+			Button type = this.typeButton(Part.FEATURE.path(), feature, RowList.WIDGET_WIDTH);
+			if (type != null) {
+				rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.feature_tree.feature_type"), type));
+			}
+		}
+	}
+
+	/** Placement modifiers run top to bottom; each one turns the positions it gets into new positions. */
+	private void addPlacementRows(final List<RowList.Row> rows, final @Nullable JsonElement placement) {
+		Button add = Button.builder(Component.translatable("bettersinglebiome.feature_tree.add_placement"), button ->
+			this.minecraft.gui.setScreen(new IdPickerScreen(this, Component.translatable("bettersinglebiome.feature_tree.pick_type"),
+				this.types("placement"), id -> this.examples().example("placement", id.toString()).ifPresent(example -> {
+					JsonElement base = placement != null && placement.isJsonArray() ? this.json
+						: FeatureJson.set(this.json, Part.PLACEMENT.path(), new com.google.gson.JsonArray());
+					this.change(FeatureJson.append(base, Part.PLACEMENT.path(), example));
+				})))).width(RowList.WIDGET_WIDTH).build();
+		add.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.add_placement.tooltip")));
+		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.feature_tree.placement_count",
+			placement != null && placement.isJsonArray() ? placement.getAsJsonArray().size() : 0), add));
+	}
+
+	private List<Identifier> types(final String field) {
+		return this.examples().types(field).stream().map(Identifier::tryParse).filter(Objects::nonNull).toList();
+	}
+
+	/** A button that switches the object at {@code owner} to another type, or null when there is nothing to switch to. */
+	private @Nullable Button typeButton(final List<FeatureJson.Step> owner, final JsonElement object, final int width) {
+		JsonElement type = object.isJsonObject() ? object.getAsJsonObject().get("type") : null;
+		String field = FeatureJson.fieldName(owner);
+		List<Identifier> types = this.types(field);
+		if (!(type instanceof JsonPrimitive primitive) || types.size() < 2) {
+			return null;
+		}
+		Button button = Button.builder(Component.literal(FeatureListScreen.shortId(Identifier.parse(primitive.getAsString()))), b ->
+			this.minecraft.gui.setScreen(new IdPickerScreen(this, Component.translatable("bettersinglebiome.feature_tree.pick_type"), types,
+				id -> this.examples().example(field, id.toString()).ifPresent(example -> this.change(FeatureJson.set(this.json, owner, example))))))
+			.width(width).build();
+		button.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.type.tooltip")));
+		return button;
 	}
 
 	private static String indent(final int depth) {
@@ -121,9 +220,16 @@ public class FeatureTreeScreen extends SearchableListScreen {
 				boolean open = !this.collapsed.contains(path);
 				List<AbstractWidget> widgets = new ArrayList<>();
 				if (arrayItem) {
+					widgets.addAll(this.moveButtons(path));
 					widgets.addAll(this.itemButtons(path));
 				}
-				widgets.add(Button.builder(Component.literal(open ? "-" : "+"), button -> {
+				if (value.isJsonArray()) {
+					Button add = this.addButton(path, value.getAsJsonArray());
+					if (add != null) {
+						widgets.add(add);
+					}
+				}
+				widgets.add(Button.builder(Component.literal(open ? "▾" : "▸"), button -> {
 					if (!this.collapsed.remove(path)) {
 						this.collapsed.add(path);
 					}
@@ -170,6 +276,36 @@ public class FeatureTreeScreen extends SearchableListScreen {
 		return List.copyOf(result);
 	}
 
+	/** Up and down buttons for an array item; for placement modifiers the order is the order they run in. */
+	private List<AbstractWidget> moveButtons(final List<FeatureJson.Step> path) {
+		Button up = Button.builder(Component.literal("↑"), button -> this.change(FeatureJson.move(this.json, path, -1))).width(SMALL).build();
+		Button down = Button.builder(Component.literal("↓"), button -> this.change(FeatureJson.move(this.json, path, 1))).width(SMALL).build();
+		up.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.move_up")));
+		down.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.move_down")));
+		return List.of(up, down);
+	}
+
+	/**
+	 * Adds an item to an array: a type picked from what the game uses in this field, or else a copy of
+	 * the last item. An empty array of unknown items cannot be filled.
+	 */
+	private @Nullable Button addButton(final List<FeatureJson.Step> path, final com.google.gson.JsonArray array) {
+		String field = FeatureJson.fieldName(path);
+		List<Identifier> types = this.types(field);
+		Runnable action;
+		if (!types.isEmpty()) {
+			action = () -> this.minecraft.gui.setScreen(new IdPickerScreen(this, Component.translatable("bettersinglebiome.feature_tree.pick_type"), types,
+				id -> this.examples().example(field, id.toString()).ifPresent(example -> this.change(FeatureJson.append(this.json, path, example)))));
+		} else if (!array.isEmpty()) {
+			action = () -> this.change(FeatureJson.append(this.json, path, array.get(array.size() - 1)));
+		} else {
+			return null;
+		}
+		Button add = Button.builder(Component.literal("+").withStyle(ChatFormatting.GREEN), button -> action.run()).width(SMALL).build();
+		add.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.add")));
+		return add;
+	}
+
 	/** Copy and remove buttons for an array item. */
 	private List<AbstractWidget> itemButtons(final List<FeatureJson.Step> path) {
 		Button copy = Button.builder(Component.literal("⧉"), button -> this.change(FeatureJson.duplicate(this.json, path))).width(SMALL).build();
@@ -197,13 +333,8 @@ public class FeatureTreeScreen extends SearchableListScreen {
 		String field = FeatureJson.fieldName(path);
 		if (field.equals("type") && path.size() >= 1) {
 			List<FeatureJson.Step> typeOwner = path.subList(0, path.size() - 1);
-			List<Identifier> types = this.examples().types(FeatureJson.fieldName(typeOwner)).stream().map(Identifier::tryParse).filter(Objects::nonNull).toList();
-			if (types.size() > 1) {
-				Button button = Button.builder(Component.literal(FeatureListScreen.shortId(Identifier.parse(text))), b ->
-					this.minecraft.gui.setScreen(new IdPickerScreen(this, Component.translatable("bettersinglebiome.feature_tree.pick_type"), types,
-						id -> this.examples().example(FeatureJson.fieldName(typeOwner), id.toString())
-							.ifPresent(example -> this.change(FeatureJson.set(this.json, typeOwner, example)))))).width(width).build();
-				button.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.feature_tree.type.tooltip")));
+			Button button = this.typeButton(typeOwner, FeatureJson.get(this.json, typeOwner), width);
+			if (button != null) {
 				return List.of(button);
 			}
 		}

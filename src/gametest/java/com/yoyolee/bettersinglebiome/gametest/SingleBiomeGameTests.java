@@ -1340,6 +1340,13 @@ public class SingleBiomeGameTests {
 		}
 		helper.assertTrue(examples.types("feature").contains("minecraft:ore"), "Feature types should be listed");
 		helper.assertTrue(examples.types("placement").contains("minecraft:count"), "Placement types should be listed");
+		List<com.yoyolee.bettersinglebiome.custom.FeatureJson.Step> placement = List.of(new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("placement"));
+		JsonElement counted = com.yoyolee.bettersinglebiome.custom.FeatureJson.append(birchTrunk, placement, examples.example("placement", "minecraft:count").orElseThrow());
+		int last = counted.getAsJsonObject().getAsJsonArray("placement").size() - 1;
+		JsonElement countFirst = com.yoyolee.bettersinglebiome.custom.FeatureJson.move(counted,
+			List.of(new com.yoyolee.bettersinglebiome.custom.FeatureJson.Key("placement"), new com.yoyolee.bettersinglebiome.custom.FeatureJson.Index(last)), -last);
+		helper.assertTrue(valid.test(countFirst) && countFirst.getAsJsonObject().getAsJsonArray("placement").get(0).getAsJsonObject().get("type").getAsString().equals("minecraft:count"),
+			"An added placement modifier moved to the front should be valid: " + countFirst);
 
 		JsonElement trees = com.yoyolee.bettersinglebiome.custom.FeatureJson.inline(registries, Identifier.withDefaultNamespace("trees_plains")).orElseThrow();
 		helper.assertTrue(valid.test(trees), "The inlined plains trees should be valid");

@@ -164,6 +164,31 @@ public final class FeatureJson {
 		return copy;
 	}
 
+	/** A copy with {@code element} added at the end of the array at {@code arrayPath}. */
+	public static JsonElement append(final JsonElement root, final List<Step> arrayPath, final JsonElement element) {
+		JsonElement copy = root.deepCopy();
+		get(copy, arrayPath).getAsJsonArray().add(element.deepCopy());
+		return copy;
+	}
+
+	/** A copy with the array element at {@code path} moved by {@code delta} places, kept inside the array. */
+	public static JsonElement move(final JsonElement root, final List<Step> path, final int delta) {
+		JsonElement copy = root.deepCopy();
+		JsonArray array = get(copy, path.subList(0, path.size() - 1)).getAsJsonArray();
+		int index = ((Index) path.getLast()).index();
+		int target = Math.clamp(index + delta, 0, array.size() - 1);
+		if (target == index) {
+			return copy;
+		}
+		List<JsonElement> items = new ArrayList<>(array.asList());
+		items.add(target, items.remove(index));
+		while (!array.isEmpty()) {
+			array.remove(0);
+		}
+		items.forEach(array::add);
+		return copy;
+	}
+
 	/**
 	 * A copy where the block state at {@code path} becomes {@code block} in its default state. A state is
 	 * written either as a block id or as {@code {"id": ..., "properties": {...}}}; the old properties are
