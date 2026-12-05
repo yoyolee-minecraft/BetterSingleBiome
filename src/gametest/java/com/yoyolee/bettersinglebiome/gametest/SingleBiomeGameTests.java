@@ -1775,4 +1775,55 @@ public class SingleBiomeGameTests {
 		check(helper, waterKinds.keySet().stream().anyMatch(name -> name.contains("river")), "No river biome: " + waterKinds);
 		helper.succeed();
 	}
+
+	/**
+	 * The pack read back through vanilla's loader generates the same terrain and biomes as the objects the
+	 * mod compiled it from: nothing is lost on the way through JSON.
+	 */
+	@GameTest(maxTicks = 24000)
+	public void packGeneratesTheSameWorld(final GameTestHelper helper) throws java.io.IOException {
+		SingleBiomeConfig.Builder multi = config(helper, Biomes.DESERT);
+		multi.biomes.add(biome(helper, Biomes.SAVANNA));
+		multi.blockReplacements.put(Blocks.SAND, Blocks.RED_SAND);
+		SingleBiomeConfig.Builder islands = config(helper, Biomes.FOREST);
+		islands.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE))
+			.with(0.6F, 2.0F, 100, 48).withLayers(2, 72).withWater(true));
+		SingleBiomeConfig.Builder continent = config(helper, Biomes.PLAINS);
+		continent.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(coastNoise(helper), 600, 150, 0.5F,
+			com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID));
+		for (SingleBiomeConfig.Builder builder : List.of(multi, islands, continent)) {
+			SingleBiomeConfig config = builder.build();
+			WorldPack.Compiled compiled = compile(helper, config);
+			Loaded loaded = load(helper, config);
+			NoiseBasedChunkGenerator direct = compiled.generator();
+			NoiseBasedChunkGenerator fromPack = loaded.overworld();
+			RandomState directState = randomState(helper, direct);
+			RandomState packState = loaded.randomState(fromPack);
+			var directBiomes = direct.getBiomeSource().createResolver(directState.createClimateSampler(
+				net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build()));
+			var packBiomes = fromPack.getBiomeSource().createResolver(packState.createClimateSampler(
+				net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build()));
+			int blocks = 0, differentBlocks = 0, biomes = 0, differentBiomes = 0;
+			for (int x = -1500; x <= 1500; x += 250) {
+				for (int z = -1500; z <= 1500; z += 250) {
+					NoiseColumn a = direct.getBaseColumn(x, z, HEIGHT, directState);
+					NoiseColumn b = fromPack.getBaseColumn(x, z, HEIGHT, packState);
+					for (int y = HEIGHT.getMinY(); y <= HEIGHT.getMaxY(); y++) {
+						blocks++;
+						if (a.getBlock(y) != b.getBlock(y)) differentBlocks++;
+					}
+					for (int y = -64; y < 320; y += 16) {
+						biomes++;
+						if (!directBiomes.getNoiseBiome(x >> 2, y >> 2, z >> 2).unwrapKey().equals(packBiomes.getNoiseBiome(x >> 2, y >> 2, z >> 2).unwrapKey())) {
+							differentBiomes++;
+						}
+					}
+				}
+			}
+			System.out.println("BSB same world: " + differentBlocks + "/" + blocks + " blocks, " + differentBiomes + "/" + biomes + " biomes differ");
+			check(helper, differentBlocks == 0 && differentBiomes == 0,
+				"The pack generates a different world: " + differentBlocks + " blocks and " + differentBiomes + " biomes differ");
+		}
+		helper.succeed();
+	}
 }
