@@ -70,9 +70,21 @@ public class SingleBiomeSettingsScreen extends Screen {
 			current = SingleBiomeConfig.defaults(plains, overworld, biomes);
 		}
 		this.config = current.toBuilder();
+		this.fitWorldHeight();
 		this.preview = new PreviewMap(context.worldgenLoadContext().lookupOrThrow(Registries.NOISE));
 		this.dimensionBiomes(LevelStem.NETHER).ifPresent(this.netherBiomes::addAll);
 		this.dimensionBiomes(LevelStem.END).ifPresent(this.endBiomes::addAll);
+	}
+
+	/**
+	 * The terrain fills the overworld's height, which a data pack may change (see WorldDimensionsMixin);
+	 * the preview and the island sliders should match.
+	 */
+	private void fitWorldHeight() {
+		LevelStem overworld = this.context.selectedDimensions().dimensions().get(LevelStem.OVERWORLD);
+		if (overworld != null && overworld.type().isBound() && this.config.settings.isBound()) {
+			this.config.worldHeight = com.yoyolee.bettersinglebiome.world.WorldHeight.of(overworld.type().value(), this.config.settings.value().noiseSettings());
+		}
 	}
 
 	private Optional<List<Holder<Biome>>> dimensionBiomes(final ResourceKey<LevelStem> dimension) {
@@ -233,7 +245,10 @@ public class SingleBiomeSettingsScreen extends Screen {
 				.withValues(baseOptions)
 				.displayOnlyValue()
 				.create(0, 0, RowList.WIDGET_WIDTH, 20, Component.translatable("bettersinglebiome.base_settings"),
-					(button, value) -> this.config.settings = value)));
+					(button, value) -> {
+						this.config.settings = value;
+						this.fitWorldHeight();
+					})));
 
 		RangeSlider heightSlider = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), 0.25F, 3.0F, this.config.terrainHeight,
 			() -> 0.25, () -> 3.0, value -> this.config.terrainHeight = (float) value) {
@@ -244,6 +259,19 @@ public class SingleBiomeSettingsScreen extends Screen {
 		};
 		heightSlider.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.terrain_height.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.terrain_height"), heightSlider));
+		for (com.yoyolee.bettersinglebiome.world.ClimateScale.Axis axis : com.yoyolee.bettersinglebiome.world.ClimateScale.Axis.values()) {
+			RangeSlider sizeSlider = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(),
+				com.yoyolee.bettersinglebiome.world.ClimateScale.MIN, com.yoyolee.bettersinglebiome.world.ClimateScale.MAX, this.config.climateScale.get(axis),
+				() -> com.yoyolee.bettersinglebiome.world.ClimateScale.MIN, () -> com.yoyolee.bettersinglebiome.world.ClimateScale.MAX,
+				value -> this.config.climateScale = this.config.climateScale.with(axis, Math.round(value * 20.0) / 20.0F)) {
+				@Override
+				protected void updateMessage() {
+					this.setMessage(Component.literal(String.format(java.util.Locale.ROOT, "×%.2f", Math.round(this.currentValue() * 20.0) / 20.0)));
+				}
+			};
+			sizeSlider.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.climate_scale.tooltip")));
+			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.climate_scale." + axis.getSerializedName()), sizeSlider));
+		}
 		this.addContinentRows(rows);
 		this.addIslandRows(rows);
 
@@ -398,13 +426,13 @@ public class SingleBiomeSettingsScreen extends Screen {
 			}
 		};
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.size"), size));
-		// The three height sliders limit each other so the top layer stays below MAX_TOP_ALTITUDE.
+		// The three height sliders limit each other so the top layer stays below the highest altitude.
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.altitude"),
-			limitedBlockSlider(48, 200, islands.altitude(),
-				() -> IslandSettings.MAX_TOP_ALTITUDE - (this.islandsOr(IslandSettings::layers) - 1) * this.islandsOr(IslandSettings::layerSpacing),
+			limitedBlockSlider(48, Math.max(200, IslandSettings.maxTopAltitude(this.config.worldHeight)), islands.altitude(),
+				() -> IslandSettings.maxTopAltitude(this.config.worldHeight) - (this.islandsOr(IslandSettings::layers) - 1) * this.islandsOr(IslandSettings::layerSpacing),
 				value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), value, i.thickness())))));
 		RangeSlider layers = new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), 1, IslandSettings.MAX_LAYERS, islands.layers(), () -> 1,
-			() -> 1 + Math.floorDiv(IslandSettings.MAX_TOP_ALTITUDE - this.islandsOr(IslandSettings::altitude), this.islandsOr(IslandSettings::layerSpacing)),
+			() -> 1 + Math.floorDiv(IslandSettings.maxTopAltitude(this.config.worldHeight) - this.islandsOr(IslandSettings::altitude), this.islandsOr(IslandSettings::layerSpacing)),
 			value -> this.updateIslands(i -> i.withLayers((int) Math.round(value), i.layerSpacing()))) {
 			@Override
 			protected void updateMessage() {
@@ -416,7 +444,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.layer_spacing"),
 			limitedBlockSlider(24, 160, islands.layerSpacing(),
 				() -> this.islandsOr(IslandSettings::layers) <= 1 ? 160
-					: Math.floorDiv(IslandSettings.MAX_TOP_ALTITUDE - this.islandsOr(IslandSettings::altitude), this.islandsOr(IslandSettings::layers) - 1),
+					: Math.floorDiv(IslandSettings.maxTopAltitude(this.config.worldHeight) - this.islandsOr(IslandSettings::altitude), this.islandsOr(IslandSettings::layers) - 1),
 				value -> this.updateIslands(i -> i.withLayers(i.layers(), value)))));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.thickness"),
 			blockSlider(8, 128, islands.thickness(), value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), i.altitude(), value)))));
@@ -583,6 +611,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 				this.context.worldgenLoadContext().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
 			SingleBiomeConfig imported = SingleBiomeConfig.CODEC.codec().parse(ops, json).getOrThrow();
 			this.config = imported.toBuilder();
+			this.fitWorldHeight();
 			this.setStatus(Component.translatable("bettersinglebiome.share.imported").withStyle(ChatFormatting.GREEN));
 		} catch (RuntimeException e) {
 			String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

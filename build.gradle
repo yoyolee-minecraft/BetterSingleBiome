@@ -50,6 +50,8 @@ loom {
 			// Turns the mixins' "expect" counts into hard checks, so vanilla changes are caught here.
 			vmArg "-Dmixin.debug.countInjections=true"
 			vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.file('gametest/junit.xml').get().asFile}"
+			// Lets the tests check files of the repository, such as the example data packs.
+			vmArg "-Dbettersinglebiome.projectDir=${project.projectDir}"
 			runDir "build/gametest"
 		}
 		// Drives the real client (needs a display, e.g. xvfb-run): ./gradlew runClientGametest

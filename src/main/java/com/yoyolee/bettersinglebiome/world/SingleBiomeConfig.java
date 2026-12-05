@@ -62,7 +62,9 @@ public record SingleBiomeConfig(
 	Optional<ContinentSettings> continent,
 	float structureSpacing,
 	Map<Identifier, Float> structureSetSpacing,
-	Optional<IslandSettings> islands
+	Optional<IslandSettings> islands,
+	Optional<WorldHeight> worldHeight,
+	ClimateScale climateScale
 ) {
 	/** The vanilla cave biomes that can be kept underground. */
 	public static final List<ResourceKey<Biome>> VANILLA_CAVE_BIOMES = List.of(Biomes.LUSH_CAVES, Biomes.DRIPSTONE_CAVES, Biomes.DEEP_DARK);
@@ -94,7 +96,7 @@ public record SingleBiomeConfig(
 			ResourceKey.codec(Registries.BIOME).optionalFieldOf("terrain_biome").forGetter(Shape::terrainBiome),
 			ClimateBox.CODEC.optionalFieldOf("custom_terrain").forGetter(Shape::customTerrain),
 			Codec.BOOL.optionalFieldOf("rivers_and_coasts", false).forGetter(Shape::riversAndCoasts),
-			Codec.intRange(-64, 320).optionalFieldOf("sea_level").forGetter(Shape::seaLevel),
+			Codec.intRange(net.minecraft.world.level.dimension.DimensionType.MIN_Y, net.minecraft.world.level.dimension.DimensionType.MAX_Y).optionalFieldOf("sea_level").forGetter(Shape::seaLevel),
 			FluidMode.CODEC.optionalFieldOf("fluid", FluidMode.DEFAULT).forGetter(Shape::fluid),
 			Codec.BOOL.optionalFieldOf("aquifers", true).forGetter(Shape::aquifers)
 		).apply(i, Shape::new));
@@ -121,7 +123,8 @@ public record SingleBiomeConfig(
 	/** Third part: blocks and mobs. */
 	private record Extras(
 		Map<Block, Block> blockReplacements, List<Holder<Biome>> spawnBiomes, float terrainHeight, Optional<ContinentSettings> continent,
-		float structureSpacing, Map<Identifier, Float> structureSetSpacing, Optional<IslandSettings> islands
+		float structureSpacing, Map<Identifier, Float> structureSetSpacing, Optional<IslandSettings> islands, Optional<WorldHeight> worldHeight,
+		ClimateScale climateScale
 	) {
 		static final MapCodec<Extras> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
 			Codec.unboundedMap(BuiltInRegistries.BLOCK.byNameCodec(), BuiltInRegistries.BLOCK.byNameCodec())
@@ -132,7 +135,10 @@ public record SingleBiomeConfig(
 			Codec.floatRange(0.1F, 8.0F).optionalFieldOf("structure_spacing", 1.0F).forGetter(Extras::structureSpacing),
 			Codec.unboundedMap(Identifier.CODEC, Codec.floatRange(0.1F, 8.0F)).optionalFieldOf("structure_set_spacing", Map.of())
 				.forGetter(Extras::structureSetSpacing),
-			IslandSettings.CODEC.optionalFieldOf("floating_islands").forGetter(Extras::islands)
+			IslandSettings.CODEC.optionalFieldOf("floating_islands").forGetter(Extras::islands),
+			// Missing: the height of the base noise settings (Y -64 to 319 in the overworld).
+			WorldHeight.CODEC.optionalFieldOf("world_height").forGetter(Extras::worldHeight),
+			ClimateScale.CODEC.optionalFieldOf("climate_scale", ClimateScale.VANILLA).forGetter(Extras::climateScale)
 		).apply(i, Extras::new));
 	}
 
@@ -143,12 +149,13 @@ public record SingleBiomeConfig(
 		Content.CODEC.forGetter(c -> new Content(
 			c.noiseCaves, c.carvers, c.caveBiomes, c.disabledSteps, c.disabledFeatures, c.addedFeatures, c.disabledStructures, c.forcedStructures
 		)),
-		Extras.CODEC.forGetter(c -> new Extras(c.blockReplacements, c.spawnBiomes, c.terrainHeight, c.continent, c.structureSpacing, c.structureSetSpacing, c.islands))
+		Extras.CODEC.forGetter(c -> new Extras(c.blockReplacements, c.spawnBiomes, c.terrainHeight, c.continent, c.structureSpacing, c.structureSetSpacing, c.islands, c.worldHeight, c.climateScale))
 	).apply(i, (shape, content, extras) -> new SingleBiomeConfig(
 		shape.biomes, shape.settings, shape.terrain, shape.terrainBiome, shape.customTerrain, shape.riversAndCoasts, shape.seaLevel,
 		shape.fluid, shape.aquifers, content.noiseCaves, content.carvers, content.caveBiomes, content.disabledSteps,
 		content.disabledFeatures, content.addedFeatures, content.disabledStructures, content.forcedStructures,
-		extras.blockReplacements, extras.spawnBiomes, extras.terrainHeight, extras.continent, extras.structureSpacing, extras.structureSetSpacing, extras.islands
+		extras.blockReplacements, extras.spawnBiomes, extras.terrainHeight, extras.continent, extras.structureSpacing, extras.structureSetSpacing, extras.islands,
+		extras.worldHeight, extras.climateScale
 	)));
 
 	public SingleBiomeConfig {
@@ -185,7 +192,7 @@ public record SingleBiomeConfig(
 			.toList();
 		return new SingleBiomeConfig(
 			List.of(biome), settings, TerrainMode.BIOME, Optional.empty(), Optional.empty(), false, Optional.empty(), FluidMode.DEFAULT,
-			true, true, true, caves, Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F, Optional.empty(), 1.0F, Map.of(), Optional.empty()
+			true, true, true, caves, Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F, Optional.empty(), 1.0F, Map.of(), Optional.empty(), Optional.empty(), ClimateScale.VANILLA
 		);
 	}
 
@@ -196,7 +203,7 @@ public record SingleBiomeConfig(
 	public static SingleBiomeConfig forDimension(final List<Holder<Biome>> biomes, final Holder<NoiseGeneratorSettings> settings) {
 		return new SingleBiomeConfig(
 			biomes, settings, TerrainMode.VANILLA, Optional.empty(), Optional.empty(), true, Optional.empty(), FluidMode.DEFAULT,
-			true, true, true, List.of(), Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F, Optional.empty(), 1.0F, Map.of(), Optional.empty()
+			true, true, true, List.of(), Set.of(), Set.of(), List.of(), Set.of(), Set.of(), Map.of(), List.of(), 1.0F, Optional.empty(), 1.0F, Map.of(), Optional.empty(), Optional.empty(), ClimateScale.VANILLA
 		);
 	}
 
@@ -251,6 +258,13 @@ public record SingleBiomeConfig(
 			return false;
 		}
 		return this.isStructureForced(structure) || this.isStructureNative(structure);
+	}
+
+	/** The same settings with the given terrain height range (empty: the base noise settings' range). */
+	public SingleBiomeConfig withWorldHeight(final Optional<WorldHeight> worldHeight) {
+		Builder builder = this.toBuilder();
+		builder.worldHeight = worldHeight;
+		return builder.build();
 	}
 
 	public Builder toBuilder() {
@@ -344,6 +358,8 @@ public record SingleBiomeConfig(
 		public float structureSpacing;
 		public final Map<Identifier, Float> structureSetSpacing;
 		public Optional<IslandSettings> islands;
+		public Optional<WorldHeight> worldHeight;
+		public ClimateScale climateScale;
 
 		private Builder(final SingleBiomeConfig config) {
 			this.biomes = new java.util.ArrayList<>(config.biomes);
@@ -372,6 +388,8 @@ public record SingleBiomeConfig(
 			this.structureSpacing = config.structureSpacing;
 			this.structureSetSpacing = new java.util.LinkedHashMap<>(config.structureSetSpacing);
 			this.islands = config.islands;
+			this.worldHeight = config.worldHeight;
+			this.climateScale = config.climateScale;
 		}
 
 		/** The first (main) surface biome. */
@@ -384,7 +402,8 @@ public record SingleBiomeConfig(
 				this.biomes, this.settings, this.terrain, this.terrainBiome, this.customTerrain, this.riversAndCoasts, this.seaLevel, this.fluid,
 				this.aquifers, this.noiseCaves, this.carvers, this.caveBiomes,
 				this.disabledSteps, this.disabledFeatures, this.addedFeatures, this.disabledStructures, this.forcedStructures,
-				this.blockReplacements, this.spawnBiomes, this.terrainHeight, this.continent, this.structureSpacing, this.structureSetSpacing, this.islands
+				this.blockReplacements, this.spawnBiomes, this.terrainHeight, this.continent, this.structureSpacing, this.structureSetSpacing, this.islands,
+				this.worldHeight, this.climateScale
 			);
 		}
 	}

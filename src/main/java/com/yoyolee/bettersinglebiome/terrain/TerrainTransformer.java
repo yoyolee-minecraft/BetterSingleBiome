@@ -27,6 +27,9 @@ import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunctions;
 import net.minecraft.world.level.levelgen.densityfunction.DfRewriteRule;
 import net.minecraft.world.level.levelgen.densityfunction.op.RangeChoiceFunction;
+import net.minecraft.world.level.levelgen.densityfunction.generator.GradientFunction;
+import net.minecraft.world.level.levelgen.densityfunction.generator.NoiseFunction;
+import net.minecraft.world.level.levelgen.densityfunction.TilingMode;
 import org.slf4j.Logger;
 
 /**
@@ -51,8 +54,9 @@ public final class TerrainTransformer {
 
 	public static NoiseGeneratorSettings transform(final NoiseGeneratorSettings base, final SingleBiomeConfig config) {
 		Map<ResourceKey<DensityFunction>, DensityFunction> replacements = new HashMap<>();
+		ClimateScaler scaler = config.climateScale().isVanilla() ? null : new ClimateScaler(config.climateScale());
 		resolveRegion(config).ifPresent(region -> addTerrainReplacements(
-			base.noiseRouter(), region, resolveWeirdnessRegion(config).orElse(region), replacements
+			base.noiseRouter(), region, resolveWeirdnessRegion(config).orElse(region), replacements, scaler
 		));
 		if (!config.noiseCaves()) {
 			replacements.put(NoiseRouterData.NOODLE, DensityFunctions.constant(NO_CAVE));
@@ -68,7 +72,7 @@ public final class TerrainTransformer {
 			Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> layerPost = new HashMap<>(post);
 			final int index = layer;
 			config.islands().ifPresent(islands -> addIslandLift(islands, index, base.seaLevel(), layerPost));
-			layerRewriters.add(new Rewriter(replacements, layerPost, !config.noiseCaves()));
+			layerRewriters.add(new Rewriter(replacements, layerPost, !config.noiseCaves(), HeightShift.of(base, config), scaler));
 		}
 		Rewriter rewriter = layerRewriters.getFirst();
 		NoiseRouter router = base.noiseRouter();
@@ -84,13 +88,14 @@ public final class TerrainTransformer {
 		}
 		// The climate fields stay raw: SingleBiomeSource projects them itself for surface biomes and
 		// needs the untouched values to place cave biomes exactly where vanilla would.
+		java.util.function.UnaryOperator<DensityFunction> climate = scaler == null ? f -> f : scaler::rewrite;
 		NoiseRouter newRouter = new NoiseRouter(
-			router.temperature(),
-			router.vegetation(),
-			router.continents(),
-			router.erosion(),
+			climate.apply(router.temperature()),
+			climate.apply(router.vegetation()),
+			climate.apply(router.continents()),
+			climate.apply(router.erosion()),
 			rewriter.rewrite(router.depth()),
-			router.ridges(),
+			climate.apply(router.ridges()),
 			surfaceLevel,
 			finalDensity
 		);
@@ -132,7 +137,7 @@ public final class TerrainTransformer {
 			? base.materialRule()
 			: Holder.direct(new BlockReplacementRule(new MaterialRule.HolderHolder(base.materialRule()), blocks));
 		return new NoiseGeneratorSettings(
-			base.noiseSettings(),
+			config.worldHeight().map(com.yoyolee.bettersinglebiome.world.WorldHeight::noiseSettings).orElse(base.noiseSettings()),
 			defaultBlock,
 			config.islands().isPresent() ? net.minecraft.world.level.block.Blocks.AIR.defaultBlockState() : config.fluid().apply(base.defaultFluid()),
 			newRouter,
@@ -171,7 +176,7 @@ public final class TerrainTransformer {
 
 	private static void addTerrainReplacements(
 		final NoiseRouter router, final ClimateRegion region, final ClimateRegion weirdnessRegion,
-		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements
+		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements, final @org.jspecify.annotations.Nullable ClimateScaler scaler
 	) {
 		Optional<ResourceKey<DensityFunction>> continentsKey = referencedKey(router.continents());
 		Optional<ResourceKey<DensityFunction>> erosionKey = referencedKey(router.erosion());
@@ -180,9 +185,9 @@ public final class TerrainTransformer {
 			LOGGER.warn("Noise settings do not use named continentalness/erosion/ridges functions, terrain shaping is skipped");
 			return;
 		}
-		DensityFunction c = router.continents();
-		DensityFunction e = router.erosion();
-		DensityFunction w = router.ridges();
+		DensityFunction c = scaler == null ? router.continents() : scaler.rewrite(router.continents());
+		DensityFunction e = scaler == null ? router.erosion() : scaler.rewrite(router.erosion());
+		DensityFunction w = scaler == null ? router.ridges() : scaler.rewrite(router.ridges());
 		for (ClimateAxis axis : List.of(ClimateAxis.CONTINENTALNESS, ClimateAxis.EROSION, ClimateAxis.WEIRDNESS)) {
 			ResourceKey<DensityFunction> key = axis == ClimateAxis.CONTINENTALNESS ? continentsKey.get()
 				: axis == ClimateAxis.EROSION ? erosionKey.get()
@@ -455,13 +460,19 @@ public final class TerrainTransformer {
 		/** Applied to the already rewritten function behind a key (so they see the reshaped climate). */
 		private final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post;
 		private final boolean removeCaves;
+		private final @org.jspecify.annotations.Nullable HeightShift height;
+		private final @org.jspecify.annotations.Nullable ClimateScaler scaler;
 		private final Map<DensityFunction, DensityFunction> memo = new IdentityHashMap<>();
 
 		private Rewriter(
 			final Map<ResourceKey<DensityFunction>, DensityFunction> replacements,
 			final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post,
-			final boolean removeCaves
+			final boolean removeCaves,
+			final @org.jspecify.annotations.Nullable HeightShift height,
+			final @org.jspecify.annotations.Nullable ClimateScaler scaler
 		) {
+			this.height = height;
+			this.scaler = scaler;
 			this.replacements = replacements;
 			this.keys = replacements.keySet();
 			this.post = post;
@@ -470,7 +481,7 @@ public final class TerrainTransformer {
 
 		@Override
 		public DensityFunction rewrite(final DensityFunction function) {
-			if (this.keys.isEmpty() && this.post.isEmpty() && !this.removeCaves) {
+			if (this.keys.isEmpty() && this.post.isEmpty() && !this.removeCaves && this.height == null && this.scaler == null) {
 				return function;
 			}
 			DensityFunction cached = this.memo.get(function);
@@ -490,6 +501,12 @@ public final class TerrainTransformer {
 			if (key.isPresent() && this.post.containsKey(key.get())) {
 				return this.post.get(key.get()).apply(function.rewriteChildren(this));
 			}
+			if (this.scaler != null && function instanceof NoiseFunction noise) {
+				return this.scaler.rewrite(noise);
+			}
+			if (this.height != null && function instanceof GradientFunction gradient) {
+				return this.height.apply(gradient);
+			}
 			// Vanilla: rangeChoice(slopedCheese, -inf, 1.5625, min(slopedCheese, entrances), underground caves).
 			// Without noise caves the solid terrain is just the sloped cheese itself.
 			if (this.removeCaves
@@ -499,6 +516,76 @@ public final class TerrainTransformer {
 				return this.rewrite(choice.input());
 			}
 			return function.rewriteChildren(this);
+		}
+	}
+
+	/**
+	 * Vanilla's overworld density functions have its height built in: the depth gradient runs from Y -64 to
+	 * 320, the top slide fades the terrain out from Y 240 to 256, and the bottom slide fills it in from -64 to
+	 * -40. In a world of another height (see WorldHeight) the full-height gradients are extended along the
+	 * same line, so the surface stays where it was and lifted terrain (floating islands) keeps thinning out
+	 * above 320; the slides move with the top and bottom of the world.
+	 */
+	private record HeightShift(int baseMin, int baseTop, int newMin, int newTop) {
+		static @org.jspecify.annotations.Nullable HeightShift of(final NoiseGeneratorSettings base, final SingleBiomeConfig config) {
+			return config.worldHeight().map(height -> new HeightShift(
+				base.noiseSettings().minY(), base.noiseSettings().minY() + base.noiseSettings().height(), height.minY(), height.minY() + height.height()
+			)).orElse(null);
+		}
+
+		DensityFunction apply(final GradientFunction gradient) {
+			if (gradient.axis() != net.minecraft.core.Direction.Axis.Y || gradient.tiling() != TilingMode.CLAMP_TO_EDGE) {
+				return gradient;
+			}
+			int from = gradient.fromCoordinate();
+			int to = gradient.toCoordinate();
+			if (from == this.baseMin && to == this.baseTop) {
+				float slope = (gradient.toValue() - gradient.fromValue()) / (to - from);
+				return DensityFunctions.yClampedGradient(this.newMin, this.newTop,
+					gradient.fromValue() + slope * (this.newMin - from), gradient.fromValue() + slope * (this.newTop - from));
+			}
+			int shift;
+			if (from >= this.baseTop - 96 && to <= this.baseTop) {
+				shift = this.newTop - this.baseTop;
+			} else if (from >= this.baseMin && to <= this.baseMin + 32) {
+				shift = this.newMin - this.baseMin;
+			} else {
+				return gradient;
+			}
+			return DensityFunctions.yClampedGradient(from + shift, to + shift, gradient.fromValue(), gradient.toValue());
+		}
+	}
+
+	/**
+	 * Stretches the climate noises (see ClimateScale). Applied wherever they are read: the terrain, the
+	 * projections of the terrain climate, and the climate fields the biome source samples, so terrain and
+	 * biomes keep matching.
+	 */
+	private static final class ClimateScaler implements DfRewriteRule {
+		private final com.yoyolee.bettersinglebiome.world.ClimateScale scale;
+		private final Map<DensityFunction, DensityFunction> memo = new IdentityHashMap<>();
+
+		private ClimateScaler(final com.yoyolee.bettersinglebiome.world.ClimateScale scale) {
+			this.scale = scale;
+		}
+
+		@Override
+		public synchronized DensityFunction rewrite(final DensityFunction function) {
+			DensityFunction cached = this.memo.get(function);
+			if (cached != null) {
+				return cached;
+			}
+			DensityFunction result = function;
+			if (function instanceof NoiseFunction noise) {
+				float size = noise.noise().unwrapKey().map(this.scale::forNoise).orElse(1.0F);
+				if (size != 1.0F) {
+					result = new NoiseFunction(noise.noise(), noise.xzScale() / size, noise.yScale(), noise.shiftX(), noise.shiftY(), noise.shiftZ());
+				}
+			} else {
+				result = function.rewriteChildren(this);
+			}
+			this.memo.put(function, result);
+			return result;
 		}
 	}
 }

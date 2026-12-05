@@ -8,9 +8,12 @@
 		"ChunkGeneratorStructureStateMixin",
 		"DedicatedServerWorldDimensionDataMixin",
 		"EnvironmentAttributeSystemMixin",
+		"FolderRepositorySourceAccessor",
+		"HeightmapPlacementMixin",
 		"NoiseBasedChunkGeneratorInvoker",
 		"NoiseBasedChunkGeneratorMixin",
-		"PackRepositoryMixin"
+		"PackRepositoryMixin",
+		"WorldDimensionsMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

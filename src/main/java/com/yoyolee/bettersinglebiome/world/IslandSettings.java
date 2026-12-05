@@ -27,8 +27,13 @@ public record IslandSettings(
 	boolean taperedEdges
 ) {
 	public static final int MAX_LAYERS = 4;
-	/** Highest base height the GUI allows for the top layer, leaving room for hills below the build limit. */
+	/** Highest base height the GUI allows for the top layer in a normal-height world, leaving room for hills below the build limit. */
 	public static final int MAX_TOP_ALTITUDE = 232;
+
+	/** {@link #MAX_TOP_ALTITUDE} for a world of the given height (see WorldHeight): 88 blocks below its top. */
+	public static int maxTopAltitude(final java.util.Optional<WorldHeight> height) {
+		return height.map(h -> Math.max(MAX_TOP_ALTITUDE, h.maxY() + 1 - 88)).orElse(MAX_TOP_ALTITUDE);
+	}
 
 	public static final ResourceKey<NormalNoise> NOISE = ResourceKey.create(Registries.NOISE, BetterSingleBiome.id("islands"));
 
@@ -36,7 +41,7 @@ public record IslandSettings(
 		RegistryOps.retrieveElement(NOISE),
 		Codec.floatRange(0.05F, 0.95F).optionalFieldOf("coverage", 0.4F).forGetter(IslandSettings::coverage),
 		Codec.floatRange(0.2F, 5.0F).optionalFieldOf("size", 1.0F).forGetter(IslandSettings::size),
-		Codec.intRange(32, 256).optionalFieldOf("altitude", 100).forGetter(IslandSettings::altitude),
+		Codec.intRange(32, 1950).optionalFieldOf("altitude", 100).forGetter(IslandSettings::altitude),
 		Codec.intRange(4, 160).optionalFieldOf("thickness", 48).forGetter(IslandSettings::thickness),
 		// Missing in 0.7.0 and older worlds: those keep a single layer.
 		Codec.intRange(1, MAX_LAYERS).optionalFieldOf("layers", 1).forGetter(IslandSettings::layers),

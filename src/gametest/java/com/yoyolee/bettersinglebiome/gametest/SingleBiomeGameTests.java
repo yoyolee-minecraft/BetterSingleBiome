@@ -718,6 +718,153 @@ public class SingleBiomeGameTests {
 	}
 
 	@GameTest
+	public void worldHeightFollowsDimensionType(final GameTestHelper helper) {
+		var types = registries(helper).lookupOrThrow(Registries.DIMENSION_TYPE);
+		Holder<net.minecraft.world.level.dimension.DimensionType> vanilla = types.getOrThrow(net.minecraft.world.level.dimension.BuiltinDimensionTypes.OVERWORLD);
+		net.minecraft.world.level.dimension.DimensionType v = vanilla.value();
+		// A data pack's overworld: Y -128 to 639.
+		net.minecraft.world.level.dimension.DimensionType tallType = new net.minecraft.world.level.dimension.DimensionType(
+			v.hasFixedTime(), v.hasSkyLight(), v.hasCeiling(), v.hasEnderDragonFight(), v.coordinateScale(), -128, 768, 768, v.infiniburn(), v.ambientLight(),
+			v.monsterSettings(), v.skybox(), v.cardinalLightType(), v.attributes(), v.timelines(), v.defaultClock());
+		SingleBiomeConfig plain = config(helper, Biomes.PLAINS).build();
+		NoiseBasedChunkGenerator normal = SingleBiomeGenerator.create(plain);
+		check(helper, SingleBiomeGenerator.fitTo(normal, vanilla) == normal, "a vanilla-height world must keep its generator");
+		NoiseBasedChunkGenerator tall = (NoiseBasedChunkGenerator) SingleBiomeGenerator.fitTo(normal, Holder.direct(tallType));
+		check(helper, tall.getMinY() == -128 && tall.getGenDepth() == 768, "terrain range " + tall.getMinY() + " + " + tall.getGenDepth());
+		// The surface stays where it was; nothing new grows in the added space above.
+		LevelHeightAccessor tallHeight = LevelHeightAccessor.create(-128, 768);
+		RandomState normalState = randomState(helper, normal);
+		RandomState tallState = randomState(helper, tall);
+		int differing = 0;
+		for (int x = 0; x < 1024; x += 128) {
+			for (int z = 0; z < 1024; z += 128) {
+				int a = normal.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, HEIGHT, normalState);
+				int b = tall.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, tallHeight, tallState);
+				if (Math.abs(a - b) > 2) {
+					differing++;
+				}
+				NoiseColumn column = tall.getBaseColumn(x, z, tallHeight, tallState);
+				check(helper, !column.getBlock(-120).isAir(), "the deeper part should be solid at " + x + "," + z);
+			}
+		}
+		check(helper, differing <= 3, differing + " of 64 columns changed height in the taller world");
+
+		// Floating islands above the old build limit: Y 420 must hold land instead of being cut off.
+		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
+			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(0.5F, 1.0F, 420, 48).withLayers(1, 64));
+		NoiseBasedChunkGenerator high = (NoiseBasedChunkGenerator) SingleBiomeGenerator.fitTo(SingleBiomeGenerator.create(builder.build()), Holder.direct(tallType));
+		RandomState highState = randomState(helper, high);
+		int top = Integer.MIN_VALUE;
+		for (int x = -64; x <= 64; x += 16) {
+			for (int z = -64; z <= 64; z += 16) {
+				top = Math.max(top, high.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, tallHeight, highState));
+			}
+		}
+		check(helper, top > 400 && top < 560, "spawn island top at " + top);
+		helper.succeed();
+	}
+
+	@GameTest
+	public void lowerIslandLayersGetVegetation(final GameTestHelper helper) {
+		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
+			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(0.6F, 1.0F, 72, 40).withLayers(2, 80));
+		SingleBiomeConfig config = builder.build();
+		com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain terrain = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(
+			registries(helper), config, biome(helper, Biomes.FOREST), 12345L);
+		com.yoyolee.bettersinglebiome.custom.preview.PreviewLevel level = new com.yoyolee.bettersinglebiome.custom.preview.PreviewLevel(terrain, registries(helper), 12345L);
+		net.minecraft.world.level.levelgen.placement.PlacementContext context = new net.minecraft.world.level.levelgen.placement.PlacementContext(
+			level, SingleBiomeGenerator.create(config), Optional.empty());
+		net.minecraft.world.level.levelgen.placement.HeightmapPlacement placement =
+			net.minecraft.world.level.levelgen.placement.HeightmapPlacement.onHeightmap(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING);
+		int covered = 0, lowerFound = 0, wrong = 0;
+		for (int x = -256; x < 256; x += 8) {
+			for (int z = -256; z < 256; z += 8) {
+				// Columns with ground in both layers and air between them.
+				int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
+				// Below the top island's underside: the first ground under the air gap.
+				int lower = Integer.MIN_VALUE;
+				int y = top - 1;
+				while (y > 0 && !terrain.get(x, y, z).isAir()) {
+					y--;
+				}
+				int gapTop = y;
+				while (y > 0 && terrain.get(x, y, z).isAir()) {
+					y--;
+				}
+				// An open gap reaches up to the upper island's underside (deepest at 152 - 40); a pocket lower
+				// down is a cave in a hill that has grown into the island above, which gets no trees.
+				if (y > 0 && gapTop - y >= 4 && gapTop >= 108 && gapTop < 125) {
+					lower = y + 1;
+				}
+				if (top < 140 || lower < 40) {
+					continue;
+				}
+				final int lowerY = lower;
+				covered++;
+				List<BlockPos> positions = new java.util.ArrayList<>();
+				placement.modify(context, net.minecraft.util.RandomSource.create(0), new BlockPos(x, 0, z), positions::add);
+				check(helper, positions.stream().anyMatch(p -> p.getY() == top), "top surface missing at " + x + "," + z + ": " + positions);
+				if (positions.stream().anyMatch(p -> p.getY() == lowerY)) {
+					lowerFound++;
+				}
+				for (BlockPos p : positions) {
+					if (!terrain.get(x, p.getY(), z).isAir() || terrain.get(x, p.getY() - 1, z).isAir()) {
+						wrong++;
+					}
+				}
+			}
+		}
+		check(helper, covered > 50, "too few columns with two layers: " + covered);
+		check(helper, lowerFound > covered * 0.9, "lower surface found in " + lowerFound + " of " + covered + " columns");
+		check(helper, wrong == 0, wrong + " positions not on a surface");
+		helper.succeed();
+	}
+
+	@GameTest
+	public void climateNoiseSizeStretchesTerrain(final GameTestHelper helper) {
+		int[] crossings = new int[2];
+		float[] sizes = {1.0F, 4.0F};
+		for (int i = 0; i < sizes.length; i++) {
+			SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+			builder.terrain = SingleBiomeConfig.TerrainMode.VANILLA;
+			builder.climateScale = com.yoyolee.bettersinglebiome.world.ClimateScale.VANILLA.with(com.yoyolee.bettersinglebiome.world.ClimateScale.Axis.CONTINENTALNESS, sizes[i]);
+			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			RandomState randomState = randomState(helper, generator);
+			// Coastlines crossed along a long line: larger continents mean fewer.
+			boolean wasLand = false;
+			for (int x = 0; x < 40000; x += 32) {
+				// The climate the biome source sees, so this also checks that biomes follow the stretched noise.
+				boolean land = randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED).sample(x >> 2, 0, 0).continentalness() > net.minecraft.world.level.biome.Climate.quantizeCoord(-0.11F);
+				if (x > 0 && land != wasLand) {
+					crossings[i]++;
+				}
+				wasLand = land;
+			}
+		}
+		check(helper, crossings[0] > 10, "too few coastlines in vanilla-size terrain: " + crossings[0]);
+		check(helper, crossings[1] < crossings[0] * 0.5, "continentalness size 4 should give fewer coastlines: " + crossings[0] + " -> " + crossings[1]);
+		helper.succeed();
+	}
+
+	@GameTest
+	public void exampleTallOverworldPackIsValid(final GameTestHelper helper) throws java.io.IOException {
+		java.nio.file.Path pack = java.nio.file.Path.of(System.getProperty("bettersinglebiome.projectDir", "."), "examples", "datapacks", "tall_overworld");
+		JsonElement type = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(pack.resolve("data/minecraft/dimension_type/overworld.json")));
+		net.minecraft.world.level.dimension.DimensionType decoded = net.minecraft.world.level.dimension.DimensionType.DIRECT_CODEC
+			.parse(registries(helper).createSerializationContext(JsonOps.INSTANCE), type)
+			.getOrThrow(message -> helper.assertionException(net.minecraft.network.chat.Component.literal(message)));
+		check(helper, decoded.minY() == -64 && decoded.height() == 640, "example height " + decoded.minY() + " + " + decoded.height());
+		JsonElement meta = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(pack.resolve("pack.mcmeta")));
+		net.minecraft.server.packs.metadata.pack.PackMetadataSection.SERVER_TYPE.codec().parse(JsonOps.INSTANCE, meta.getAsJsonObject().get("pack"))
+			.getOrThrow(message -> helper.assertionException(net.minecraft.network.chat.Component.literal(message)));
+		helper.succeed();
+	}
+
+	@GameTest
 	public void floatingIslandLayers(final GameTestHelper helper) {
 		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
 			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
@@ -891,6 +1038,39 @@ public class SingleBiomeGameTests {
 		} catch (java.io.IOException e) {
 			throw new java.io.UncheckedIOException(e);
 		}
+	}
+
+	@GameTest
+	public void customBiomePackIsEmbedded(final GameTestHelper helper) throws java.io.IOException {
+		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition definition = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
+			"embed_test", "Embed Test", Biomes.DESERT, 2.0F, 0.0F, false, com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors.NONE,
+			com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects.NONE, com.yoyolee.bettersinglebiome.custom.FeatureChanges.NONE);
+		java.nio.file.Path world = java.nio.file.Files.createTempDirectory("bsb_world");
+		java.nio.file.Path datapacks = world.resolve("datapacks");
+		java.nio.file.Files.createDirectories(datapacks);
+		try {
+			com.yoyolee.bettersinglebiome.custom.CustomBiomes.save(definition, registries(helper));
+			check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.embed(datapacks), "nothing embedded");
+			check(helper, !com.yoyolee.bettersinglebiome.custom.CustomBiomes.embed(datapacks), "an existing world copy must be kept");
+			java.nio.file.Path copy = datapacks.resolve(com.yoyolee.bettersinglebiome.custom.CustomBiomes.PACK_NAME);
+			check(helper, java.nio.file.Files.isRegularFile(copy.resolve("bettersinglebiome_definitions/embed_test.json")), "definition missing from the copy");
+			check(helper, java.nio.file.Files.isRegularFile(copy.resolve("data/bettersinglebiome_custom/worldgen/biome/embed_test.json")), "biome JSON missing from the copy");
+			com.yoyolee.bettersinglebiome.custom.CustomBiomes.delete("embed_test", registries(helper));
+			com.yoyolee.bettersinglebiome.custom.CustomBiomes.useWorldPack(copy);
+			check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(definition.key()) == Biomes.DESERT,
+				"the world copy should still know the biome after the config copy is deleted");
+			com.yoyolee.bettersinglebiome.custom.CustomBiomes.useWorldPack(null);
+			check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.get(definition.key()).isEmpty(), "config definition should be gone");
+		} finally {
+			com.yoyolee.bettersinglebiome.custom.CustomBiomes.useWorldPack(null);
+			com.yoyolee.bettersinglebiome.custom.CustomBiomes.delete("embed_test", registries(helper));
+			try (var walk = java.nio.file.Files.walk(world)) {
+				for (java.nio.file.Path file : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+					java.nio.file.Files.delete(file);
+				}
+			}
+		}
+		helper.succeed();
 	}
 
 	@GameTest

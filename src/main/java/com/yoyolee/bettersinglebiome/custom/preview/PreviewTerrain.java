@@ -71,6 +71,11 @@ public final class PreviewTerrain {
 			registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD),
 			registries.lookupOrThrow(Registries.BIOME)
 		);
+		return of(registries, config, biome, seed);
+	}
+
+	/** Terrain of a world with the given settings, all of it {@code biome}. */
+	public static PreviewTerrain of(final net.minecraft.core.RegistryAccess registries, final SingleBiomeConfig config, final Holder<Biome> biome, final long seed) {
 		NoiseGeneratorSettings settings = TerrainTransformer.transform(config.settings().value(), config);
 		RandomState randomState = RandomState.create(registries.lookupOrThrow(Registries.NOISE), seed, settings);
 		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(biome), Holder.direct(settings));

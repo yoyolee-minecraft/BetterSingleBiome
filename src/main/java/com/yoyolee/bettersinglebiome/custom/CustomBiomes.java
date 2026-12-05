@@ -47,6 +47,10 @@ public final class CustomBiomes {
 	public static final String PACK_NAME = "custom_biomes";
 	private static final Map<ResourceKey<Biome>, CustomBiomeDefinition> LOADED = new ConcurrentHashMap<>();
 	private static volatile boolean loaded;
+	/** Folder inside the pack that keeps copies of the definitions, so a world's embedded pack is self-contained. */
+	public static final String PACK_DEFINITIONS = "bettersinglebiome_definitions";
+	/** The pack embedded in the world being loaded, or null to use the config folder. */
+	private static volatile Path worldPack;
 
 	private CustomBiomes() {
 	}
@@ -67,13 +71,32 @@ public final class CustomBiomes {
 		return packsDir().resolve(PACK_NAME);
 	}
 
-	/** All saved definitions, sorted by id. */
+	public static Path configPack() {
+		return packDir();
+	}
+
+	/**
+	 * Selects where generation reads definitions from: the copy embedded in a world's pack, or the config
+	 * folder when {@code pack} is null. Called whenever a data pack repository is built (see PackRepositoryMixin).
+	 */
+	public static void useWorldPack(final @org.jspecify.annotations.Nullable Path pack) {
+		synchronized (CustomBiomes.class) {
+			worldPack = pack;
+			loaded = false;
+		}
+	}
+
+	/** All saved definitions in the config folder, sorted by id. */
 	public static List<CustomBiomeDefinition> list() {
+		return list(definitionsDir());
+	}
+
+	private static List<CustomBiomeDefinition> list(final Path dir) {
 		List<CustomBiomeDefinition> result = new ArrayList<>();
-		if (!Files.isDirectory(definitionsDir())) {
+		if (!Files.isDirectory(dir)) {
 			return result;
 		}
-		try (Stream<Path> files = Files.list(definitionsDir())) {
+		try (Stream<Path> files = Files.list(dir)) {
 			for (Path file : files.filter(path -> path.toString().endsWith(".json")).toList()) {
 				try {
 					JsonElement json = JsonParser.parseString(Files.readString(file));
@@ -95,7 +118,8 @@ public final class CustomBiomes {
 			synchronized (CustomBiomes.class) {
 				if (!loaded) {
 					LOADED.clear();
-					list().forEach(definition -> LOADED.put(definition.key(), definition));
+					Path pack = worldPack;
+					list(pack == null ? definitionsDir() : pack.resolve(PACK_DEFINITIONS)).forEach(definition -> LOADED.put(definition.key(), definition));
 					loaded = true;
 				}
 			}
@@ -133,6 +157,9 @@ public final class CustomBiomes {
 			loaded = false;
 		}
 		Path pack = packDir();
+		if (worldPack != null && worldPack.normalize().equals(pack.normalize())) {
+			worldPack = null;
+		}
 		deleteRecursively(pack);
 		List<CustomBiomeDefinition> definitions = list();
 		if (definitions.isEmpty()) {
@@ -147,6 +174,11 @@ public final class CustomBiomes {
 		JsonObject mcmeta = new JsonObject();
 		mcmeta.add("pack", meta);
 		write(pack.resolve("pack.mcmeta"), mcmeta);
+		// Outside data/, so the game ignores it; read back when the pack is embedded in a world.
+		Files.createDirectories(pack.resolve(PACK_DEFINITIONS));
+		for (CustomBiomeDefinition definition : definitions) {
+			write(pack.resolve(PACK_DEFINITIONS).resolve(definition.id() + ".json"), CustomBiomeDefinition.CODEC.encodeStart(JsonOps.INSTANCE, definition).getOrThrow());
+		}
 
 		HolderLookup.RegistryLookup<Biome> biomes = registries.lookupOrThrow(Registries.BIOME);
 		Map<TagKey<Biome>, List<String>> tags = new java.util.LinkedHashMap<>();
@@ -370,6 +402,40 @@ public final class CustomBiomes {
 	private static void write(final Path file, final JsonElement json) throws IOException {
 		Files.createDirectories(file.getParent());
 		Files.writeString(file, new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json));
+	}
+
+	/**
+	 * Copies the config pack into the world's data pack folder under the same name, so the world keeps the
+	 * biomes it was made with (pack id file/custom_biomes either way). Does nothing if the world has one.
+	 * Returns whether a copy was made.
+	 */
+	public static boolean embed(final Path worldDatapacks) throws IOException {
+		Path source = packDir();
+		Path target = worldDatapacks.resolve(PACK_NAME);
+		if (Files.exists(target) || !Files.isRegularFile(source.resolve("pack.mcmeta"))) {
+			return false;
+		}
+		Path temp = worldDatapacks.resolve(PACK_NAME + ".tmp");
+		deleteRecursively(temp);
+		try (Stream<Path> walk = Files.walk(source)) {
+			for (Path file : walk.toList()) {
+				Path to = temp.resolve(source.relativize(file).toString());
+				if (Files.isDirectory(file)) {
+					Files.createDirectories(to);
+				} else {
+					Files.copy(file, to);
+				}
+			}
+		}
+		// Packs written by older versions have no definition copies; take them from the config folder.
+		if (!Files.isDirectory(temp.resolve(PACK_DEFINITIONS))) {
+			Files.createDirectories(temp.resolve(PACK_DEFINITIONS));
+			for (CustomBiomeDefinition definition : list()) {
+				write(temp.resolve(PACK_DEFINITIONS).resolve(definition.id() + ".json"), CustomBiomeDefinition.CODEC.encodeStart(JsonOps.INSTANCE, definition).getOrThrow());
+			}
+		}
+		Files.move(temp, target);
+		return true;
 	}
 
 	private static void deleteRecursively(final Path path) throws IOException {
