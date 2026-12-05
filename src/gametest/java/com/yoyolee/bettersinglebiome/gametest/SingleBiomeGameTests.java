@@ -864,6 +864,54 @@ public class SingleBiomeGameTests {
 		helper.succeed();
 	}
 
+	@GameTest(maxTicks = 4800)
+	public void islandWaterStaysOnTheIslands(final GameTestHelper helper) {
+		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
+			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+		builder.terrain = SingleBiomeConfig.TerrainMode.VANILLA;
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(0.6F, 2.0F, 100, 48).withLayers(1, 72));
+		SingleBiomeConfig config = builder.build();
+		com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain terrain = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(
+			registries(helper), config, biome(helper, Biomes.PLAINS), 4242L);
+		int water = 0, leaks = 0, caves = 0, wrongLevel = 0;
+		java.util.List<String> examples = new java.util.ArrayList<>();
+		for (int x = -320; x < 320; x++) {
+			for (int z = -320; z < 320; z++) {
+				for (int y = 40; y < 101; y++) {
+					if (!terrain.get(x, y, z).getFluidState().isEmpty()) {
+						water++;
+						if (y >= 100) {
+							wrongLevel++;
+						}
+						for (int[] d : new int[][]{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}) {
+							if (terrain.get(x + d[0], y + d[1], z + d[2]).isAir()) {
+								// Water next to a cave stays on the island; water next to air over the void would fall off.
+								boolean overVoid = true;
+								for (int below = y + d[1]; below > -64 && overVoid; below--) {
+									overVoid = terrain.get(x + d[0], below, z + d[2]).isAir();
+								}
+								if (overVoid) {
+									leaks++;
+									if (examples.size() < 5) {
+										examples.add(x + "," + y + "," + z);
+									}
+								} else {
+									caves++;
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		System.out.println("BSB island water " + water + " into void " + leaks + " into caves " + caves + " " + examples);
+		check(helper, water > 2000, "too little water on the islands: " + water);
+		check(helper, wrongLevel == 0, wrongLevel + " water blocks above the water level");
+		check(helper, leaks == 0, leaks + " water faces open to the void (of " + water + "): " + examples);
+		helper.succeed();
+	}
+
 	@GameTest
 	public void floatingIslandLayers(final GameTestHelper helper) {
 		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =

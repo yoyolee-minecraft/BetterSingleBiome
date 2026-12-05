@@ -24,7 +24,7 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  */
 public record IslandSettings(
 	Holder.Reference<NormalNoise> noise, float coverage, float size, int altitude, int thickness, int layers, int layerSpacing,
-	boolean taperedEdges
+	boolean taperedEdges, boolean water
 ) {
 	public static final int MAX_LAYERS = 4;
 	/** Highest base height the GUI allows for the top layer in a normal-height world, leaving room for hills below the build limit. */
@@ -48,20 +48,26 @@ public record IslandSettings(
 		Codec.intRange(24, 160).optionalFieldOf("layer_spacing", 64).forGetter(IslandSettings::layerSpacing),
 		// Missing in 0.9.x and older worlds: those keep the steep edges and the gap between layers, so
 		// newly generated chunks still line up with the old ones.
-		Codec.BOOL.optionalFieldOf("tapered_edges", false).forGetter(IslandSettings::taperedEdges)
+		Codec.BOOL.optionalFieldOf("tapered_edges", false).forGetter(IslandSettings::taperedEdges),
+		// Lakes, rivers and seas on the islands (see IslandWater). Missing in 0.10.x and older worlds: dry.
+		Codec.BOOL.optionalFieldOf("water", false).forGetter(IslandSettings::water)
 	).apply(i, IslandSettings::new));
 
 	public static IslandSettings defaults(final Holder.Reference<NormalNoise> noise) {
 		// New worlds get three layers; worlds saved without the field keep one (see the codec).
-		return new IslandSettings(noise, 0.4F, 1.0F, 72, 40, 3, 72, true);
+		return new IslandSettings(noise, 0.4F, 1.0F, 72, 40, 3, 72, true, true);
 	}
 
 	public IslandSettings with(final float coverage, final float size, final int altitude, final int thickness) {
-		return new IslandSettings(this.noise, coverage, size, altitude, thickness, this.layers, this.layerSpacing, this.taperedEdges);
+		return new IslandSettings(this.noise, coverage, size, altitude, thickness, this.layers, this.layerSpacing, this.taperedEdges, this.water);
 	}
 
 	public IslandSettings withLayers(final int layers, final int layerSpacing) {
-		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, layers, layerSpacing, this.taperedEdges);
+		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, layers, layerSpacing, this.taperedEdges, this.water);
+	}
+
+	public IslandSettings withWater(final boolean water) {
+		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, this.layers, this.layerSpacing, this.taperedEdges, water);
 	}
 
 	/** Base height of a layer: layer 0 is the lowest and holds the spawn island. */

@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -81,6 +82,11 @@ public final class PreviewTerrain {
 		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(biome), Holder.direct(settings));
 		LevelHeightAccessor bounds = LevelHeightAccessor.create(settings.noiseSettings().minY(), settings.noiseSettings().height());
 		return new PreviewTerrain(biome, generator, settings, randomState, bounds, PalettedContainerFactory.create(registries), seed);
+	}
+
+	private Aquifer.FluidPicker fluidPicker(final com.yoyolee.bettersinglebiome.mixin.NoiseBasedChunkGeneratorInvoker steps) {
+		com.yoyolee.bettersinglebiome.terrain.IslandWater water = com.yoyolee.bettersinglebiome.terrain.IslandWater.of(this.settings);
+		return water != null ? water.picker(this.randomState) : steps.bettersinglebiome$globalFluidPicker().get();
 	}
 
 	public Holder<Biome> biome() {
@@ -165,12 +171,16 @@ public final class PreviewTerrain {
 		NoiseBasedChunkGeneratorInvoker steps = (NoiseBasedChunkGeneratorInvoker) (Object) this.generator;
 		DensityVolume volume = new DensityVolume(16, this.settings.noiseSettings().height(), 16, pos.getMinBlockX(),
 			this.settings.noiseSettings().minY(), pos.getMinBlockZ());
-		try (NoiseChunk noiseChunk = new NoiseChunk(this.randomState, Beardifier.EMPTY, this.settings, steps.bettersinglebiome$globalFluidPicker().get(),
+		try (NoiseChunk noiseChunk = new NoiseChunk(this.randomState, Beardifier.EMPTY, this.settings, this.fluidPicker(steps),
 			Blender.empty(), volume)) {
 			steps.bettersinglebiome$doFill(noiseChunk, chunk);
 			var rule = this.settings.materialRule().value();
 			steps.bettersinglebiome$buildSurface(chunk, noiseChunk, this.randomState, this.biomeManager, Set.of(this.biome), rule);
 			steps.bettersinglebiome$generateCarvers(chunk, Blender.empty(), noiseChunk, this.randomState, this.biomeManager, null, rule);
+			com.yoyolee.bettersinglebiome.terrain.IslandWater water = com.yoyolee.bettersinglebiome.terrain.IslandWater.of(this.settings);
+			if (water != null) {
+				water.seal(chunk, this.randomState, this.settings.defaultBlock());
+			}
 		}
 		return chunk;
 	}

@@ -155,6 +155,8 @@
 	"bettersinglebiome.islands.size": "島嶼大小",
 	"bettersinglebiome.islands.altitude": "最底層高度",
 	"bettersinglebiome.islands.thickness": "島底深度",
+	"bettersinglebiome.islands.water": "島上水域",
+	"bettersinglebiome.islands.water.tooltip": "在大島嶼的中央生成湖泊、河流與海，水位是該層的基準高度。外圈會留一道高出水面的陸地，水不會流出島外。河流和海洋來自地形本身：要有河流，請開啟「河流與海岸」或使用原版地形。",
 	"bettersinglebiome.islands.layers": "島嶼層數",
 	"bettersinglebiome.islands.layers.tooltip": "上下疊幾層島嶼。每層的島嶼分布各自獨立，所以只有部分位置會上下重疊。",
 	"bettersinglebiome.islands.layer_spacing": "層間距",

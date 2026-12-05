@@ -78,10 +78,14 @@ public final class TerrainTransformer {
 		NoiseRouter router = base.noiseRouter();
 		DensityFunction finalDensity = null;
 		DensityFunction surfaceLevel = null;
+		List<IslandWater.Layer> waterLayers = new java.util.ArrayList<>();
 		for (int layer = 0; layer < layers; layer++) {
 			Rewriter layerRewriter = layerRewriters.get(layer);
 			DensityFunction density = islandShape(config, layer, voidOutside(config, layerRewriter.rewrite(router.finalDensity())));
 			DensityFunction surface = layerRewriter.rewrite(router.chunkSurfaceLevel());
+			final int index = layer;
+			config.islands().filter(islands -> islands.water() && islands.taperedEdges()).ifPresent(islands -> waterLayers.add(new IslandWater.Layer(
+				islands.layerAltitude(index), islandMask(islands, index), islandUnderside(islands, index, islandMask(islands, index)), surface)));
 			finalDensity = finalDensity == null ? density : DensityFunctions.max(finalDensity, density);
 			// The lowest estimate, so surface rules still treat the lower layers' tops as surface.
 			surfaceLevel = surfaceLevel == null ? surface : DensityFunctions.min(surfaceLevel, surface);
@@ -136,7 +140,7 @@ public final class TerrainTransformer {
 		Holder<MaterialRule> materialRule = blocks.isEmpty()
 			? base.materialRule()
 			: Holder.direct(new BlockReplacementRule(new MaterialRule.HolderHolder(base.materialRule()), blocks));
-		return new NoiseGeneratorSettings(
+		NoiseGeneratorSettings result = new NoiseGeneratorSettings(
 			config.worldHeight().map(com.yoyolee.bettersinglebiome.world.WorldHeight::noiseSettings).orElse(base.noiseSettings()),
 			defaultBlock,
 			config.islands().isPresent() ? net.minecraft.world.level.block.Blocks.AIR.defaultBlockState() : config.fluid().apply(base.defaultFluid()),
@@ -149,6 +153,10 @@ public final class TerrainTransformer {
 			base.useLegacyRandomSource(),
 			debug
 		);
+		if (!waterLayers.isEmpty()) {
+			IslandWater.register(result, new IslandWater(List.copyOf(waterLayers)));
+		}
+		return result;
 	}
 
 	public static Optional<ClimateRegion> resolveRegion(final SingleBiomeConfig config) {
@@ -415,7 +423,27 @@ public final class TerrainTransformer {
 			// A lens, like Aetherial Islands: the top and the underside meet at the rim, so the edges taper
 			// instead of ending in cliffs. Hills of a lower layer may grow up into the island above and join it.
 			DensityFunction belowCap = DensityFunctions.mul(DensityFunctions.sub(islandTop(islands, layer, mask), y), DensityFunctions.constant(1.0F / 16.0F));
-			return DensityFunctions.min(finalDensity, DensityFunctions.min(aboveUnderside, belowCap));
+			DensityFunction shaped = DensityFunctions.min(finalDensity, DensityFunctions.min(aboveUnderside, belowCap));
+			if (!islands.water()) {
+				return shaped;
+			}
+			// See IslandWater. A ring of land between the water and the rim reaches one block above the
+			// water level, so lakes and seas cannot spill over the edge.
+			float level = islands.layerAltitude(layer);
+			DensityFunction ring = DensityFunctions.min(
+				DensityFunctions.clampedMap(mask, IslandWater.INTERIOR - 0.17F, IslandWater.INTERIOR - 0.13F, -1.0F, 1.0F),
+				DensityFunctions.clampedMap(mask, IslandWater.INTERIOR + 0.01F, IslandWater.INTERIOR + 0.05F, 1.0F, -1.0F)
+			);
+			DensityFunction lip = DensityFunctions.min(DensityFunctions.min(
+				DensityFunctions.mul(DensityFunctions.sub(DensityFunctions.constant(level + 1.0F), y), DensityFunctions.constant(1.0F / 16.0F)),
+				aboveUnderside), ring);
+			// Where water may be, the underside is sealed with solid rock, so it cannot leak through.
+			// Steep on both sides, so interpolation between noise cells (8 blocks tall) cannot thin it out.
+			DensityFunction skin = DensityFunctions.min(DensityFunctions.min(
+				DensityFunctions.mul(DensityFunctions.sub(y, underside), DensityFunctions.constant(0.5F)),
+				DensityFunctions.mul(DensityFunctions.sub(DensityFunctions.add(underside, DensityFunctions.constant(IslandWater.SKIN)), y), DensityFunctions.constant(0.5F))),
+				DensityFunctions.clampedMap(mask, IslandWater.INTERIOR - 0.07F, IslandWater.INTERIOR - 0.03F, -1.0F, 1.0F));
+			return DensityFunctions.max(shaped, DensityFunctions.max(lip, skin));
 		}
 		// 0.9.x and older: a vertical cut at the island's edge, and a gap under the island of the next layer.
 		int altitude = islands.layerAltitude(layer);

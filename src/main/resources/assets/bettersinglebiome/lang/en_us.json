@@ -155,6 +155,8 @@
 	"bettersinglebiome.islands.size": "Island size",
 	"bettersinglebiome.islands.altitude": "Lowest layer altitude",
 	"bettersinglebiome.islands.thickness": "Underside depth",
+	"bettersinglebiome.islands.water": "Water on islands",
+	"bettersinglebiome.islands.water.tooltip": "Lakes, rivers and seas in the middle of large islands, at the layer's base height. A ring of land above the water keeps it from running off the island. Rivers and seas come from the terrain itself: turn on rivers and coasts, or use vanilla terrain, to get rivers.",
 	"bettersinglebiome.islands.layers": "Island layers",
 	"bettersinglebiome.islands.layers.tooltip": "How many layers of islands hang above each other. Each layer has its own island pattern, so islands overlap only here and there.",
 	"bettersinglebiome.islands.layer_spacing": "Layer spacing",

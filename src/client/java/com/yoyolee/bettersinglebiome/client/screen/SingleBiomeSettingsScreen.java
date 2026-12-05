@@ -448,6 +448,11 @@ public class SingleBiomeSettingsScreen extends Screen {
 				value -> this.updateIslands(i -> i.withLayers(i.layers(), value)))));
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.thickness"),
 			blockSlider(8, 128, islands.thickness(), value -> this.updateIslands(i -> i.with(i.coverage(), i.size(), i.altitude(), value)))));
+		if (islands.taperedEdges()) {
+			CycleButton<Boolean> water = this.toggle(islands.water(), value -> this.updateIslands(i -> i.withWater(value)));
+			water.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.islands.water.tooltip")));
+			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.water"), water));
+		}
 	}
 
 	private int islandsOr(final java.util.function.ToIntFunction<IslandSettings> getter) {
