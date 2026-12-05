@@ -194,6 +194,16 @@ public class SingleBiomeSettingsScreen extends Screen {
 		).build();
 		biomesButton.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.biomes.tooltip")));
 		rows.add(RowList.row(this.font, Component.translatable(this.config.biomes.size() > 1 ? "bettersinglebiome.biomes" : "bettersinglebiome.biome"), biomesButton));
+		if (this.config.biomes.size() > 1) {
+			// Terrain that follows the biomes places them by that terrain; the others by climate (BiomePlacement).
+			boolean followsTerrain = this.config.terrain == SingleBiomeConfig.TerrainMode.BIOME && this.config.terrainBiome.isEmpty();
+			Button placement = Button.builder(Component.translatable("bettersinglebiome.placement.open"),
+				button -> this.minecraft.gui.setScreen(new BiomePlacementScreen(this, this.config))).build();
+			placement.active = !followsTerrain;
+			placement.setTooltip(Tooltip.create(Component.translatable(followsTerrain
+				? "bettersinglebiome.placement.follows_terrain" : "bettersinglebiome.placement.tooltip")));
+			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.placement"), placement));
+		}
 
 		rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.custom_biomes.label"), Button.builder(
 			Component.translatable("bettersinglebiome.custom_biomes.open"),

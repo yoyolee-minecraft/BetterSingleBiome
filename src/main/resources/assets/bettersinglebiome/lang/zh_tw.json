@@ -349,5 +349,22 @@
 	"bettersinglebiome.islands.edges.smoothing.tooltip": "靠近外緣時把立體噪聲壓平的程度。數值越高越平滑，越低越容易出現石柱與懸崖。",
 	"bettersinglebiome.islands.edges.lake_inset": "水域內縮",
 	"bettersinglebiome.islands.edges.lake_inset.tooltip": "湖泊、河流與海要離外緣多遠才會出現。數值越大，水域周圍留下的陸地越寬。",
-	"bettersinglebiome.islands.edges.reset": "恢復預設邊緣"
+	"bettersinglebiome.islands.edges.reset": "恢復預設邊緣",
+	"bettersinglebiome.placement": "生態分布",
+	"bettersinglebiome.placement.open": "調整…",
+	"bettersinglebiome.placement.title": "生態分布",
+	"bettersinglebiome.placement.tooltip": "決定多個生態域各自出現在哪裡：和原版的多重噪聲生態來源一樣，每個生態域有一組氣候範圍，每個位置取氣候最接近的那一個。",
+	"bettersinglebiome.placement.follows_terrain": "地形是「符合生態域」時，生態域跟著地形擺放，這裡的設定不會用到。改用原版、自訂或其他生態域的地形才能調整。",
+	"bettersinglebiome.placement.help": "每個位置會取氣候（溫度、濕度、大陸性、侵蝕、奇異度）最接近的生態域，就像原版一樣，所以每個選到的生態域都會出現。下面可以把個別生態域往較熱、較濕的地方移，或讓它變稀有。改完回到設定畫面，預覽會更新。",
+	"bettersinglebiome.placement.mode": "擺放方式",
+	"bettersinglebiome.placement.mode.tooltip": "原版位置：每個生態域用原版的氣候範圍，海洋在大陸性低的地方、山地在侵蝕低的地方。平均分配：只看溫度和濕度，把它們平均切成每個生態域一格，每個生態域面積差不多。",
+	"bettersinglebiome.placement.mode.vanilla": "原版位置",
+	"bettersinglebiome.placement.mode.even": "平均分配",
+	"bettersinglebiome.placement.temperature": "溫度偏移",
+	"bettersinglebiome.placement.temperature.tooltip": "把這個生態域的溫度範圍整體移動。正數：出現在更熱的地方。",
+	"bettersinglebiome.placement.humidity": "濕度偏移",
+	"bettersinglebiome.placement.humidity.tooltip": "把這個生態域的濕度範圍整體移動。正數：出現在更濕的地方。",
+	"bettersinglebiome.placement.rarity": "稀有度",
+	"bettersinglebiome.placement.rarity.tooltip": "原版多重噪聲的 offset：數值越大，其他生態域只要稍微接近就會勝過它，所以它的面積變小。",
+	"bettersinglebiome.placement.reset": "恢復原版位置"
 }

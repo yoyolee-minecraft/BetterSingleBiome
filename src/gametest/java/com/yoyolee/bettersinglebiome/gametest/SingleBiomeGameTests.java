@@ -1400,6 +1400,45 @@ public class SingleBiomeGameTests {
 		helper.succeed();
 	}
 
+	/**
+	 * With vanilla terrain every chosen biome gets a share of the world, also biomes whose temperature and
+	 * humidity overlap (plains and forest); rarity makes a biome rarer.
+	 */
+	@GameTest(maxTicks = 2400)
+	public void allChosenBiomesAppearOnVanillaTerrain(final GameTestHelper helper) {
+		List<ResourceKey<Biome>> chosen = List.of(Biomes.PLAINS, Biomes.FOREST, Biomes.DESERT, Biomes.SNOWY_PLAINS, Biomes.OCEAN, Biomes.JUNGLE);
+		java.util.function.Function<com.yoyolee.bettersinglebiome.world.BiomePlacement, java.util.Map<ResourceKey<Biome>, Integer>> counts = placement -> {
+			SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+			builder.biomes.clear();
+			chosen.forEach(key -> builder.biomes.add(biome(helper, key)));
+			builder.terrain = SingleBiomeConfig.TerrainMode.VANILLA;
+			builder.biomePlacement = placement;
+			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			RandomState randomState = randomState(helper, generator);
+			java.util.Map<ResourceKey<Biome>, Integer> found = new java.util.HashMap<>();
+			var resolver = generator.getBiomeSource().createResolver(randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED));
+			for (int x = -4096; x < 4096; x += 64) {
+				for (int z = -4096; z < 4096; z += 64) {
+					resolver.getNoiseBiome(x >> 2, 64 >> 2, z >> 2).unwrapKey()
+						.ifPresent(key -> found.merge(key, 1, Integer::sum));
+				}
+			}
+			return found;
+		};
+		for (com.yoyolee.bettersinglebiome.world.BiomePlacement.Mode mode : com.yoyolee.bettersinglebiome.world.BiomePlacement.Mode.values()) {
+			java.util.Map<ResourceKey<Biome>, Integer> found = counts.apply(new com.yoyolee.bettersinglebiome.world.BiomePlacement(mode, java.util.Map.of()));
+			for (ResourceKey<Biome> key : chosen) {
+				check(helper, found.getOrDefault(key, 0) > 40, mode + ": " + key.identifier() + " should appear, found " + found);
+			}
+		}
+		java.util.Map<ResourceKey<Biome>, Integer> plain = counts.apply(com.yoyolee.bettersinglebiome.world.BiomePlacement.VANILLA);
+		java.util.Map<ResourceKey<Biome>, Integer> rarer = counts.apply(com.yoyolee.bettersinglebiome.world.BiomePlacement.VANILLA
+			.with(Biomes.FOREST.identifier(), new com.yoyolee.bettersinglebiome.world.BiomePlacement.Adjustment(0.0F, 0.0F, 0.3F)));
+		check(helper, rarer.getOrDefault(Biomes.FOREST, 0) < plain.get(Biomes.FOREST) * 0.8,
+			"Rarity should shrink the forest: " + plain.get(Biomes.FOREST) + " -> " + rarer.getOrDefault(Biomes.FOREST, 0));
+		helper.succeed();
+	}
+
 	@GameTest(maxTicks = 2400)
 	public void featureTreeEditsStayValid(final GameTestHelper helper) {
 		RegistryAccess registries = registries(helper);

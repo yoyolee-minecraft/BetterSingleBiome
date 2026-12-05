@@ -25,10 +25,13 @@ import org.jspecify.annotations.Nullable;
  *   <li>Underground, the vanilla overworld biome table is consulted with the raw climate. If it would
  *   place one of the kept cave biomes (lush caves, dripstone caves, deep dark) there, that biome wins.
  *   Depth comes from the reshaped terrain, so caves sit under the actual surface.</li>
- *   <li>Otherwise one of the surface biomes is chosen: the climate is moved into the same terrain region
- *   the terrain uses, temperature and humidity are stretched over the range the chosen biomes cover, and
- *   the nearest biome entry wins. A desert + savanna world therefore splits roughly by temperature, and
- *   each biome sits on the kind of terrain it has in vanilla.</li>
+ *   <li>When the terrain follows the chosen biomes, one of the surface biomes is chosen: the climate is
+ *   moved into the same terrain region the terrain uses, temperature and humidity are stretched over the
+ *   range the chosen biomes cover, and the nearest biome entry wins. A desert + savanna world therefore
+ *   splits roughly by temperature, and each biome sits on the kind of terrain it has in vanilla.</li>
+ *   <li>With vanilla or custom terrain, the surface biome is chosen exactly as vanilla's multi noise biome
+ *   source does, from the raw climate, among the chosen biomes' entries (see {@link #placementEntries}).
+ *   Every biome then gets the part of the climate space closest to it, so none is hidden behind another.</li>
  * </ol>
  */
 public final class BiomePicker {
@@ -46,6 +49,8 @@ public final class BiomePicker {
 	private final float maxT;
 	private final float minH;
 	private final float maxH;
+	/** Vanilla style placement (see the class comment), or null when the terrain follows the biomes. */
+	private final Climate.@Nullable ParameterList<Integer> entries;
 
 	public BiomePicker(final SingleBiomeConfig config) {
 		this.surface = config.biomes();
@@ -54,6 +59,17 @@ public final class BiomePicker {
 		}
 		boolean useTerrainShape = config.terrain() == SingleBiomeConfig.TerrainMode.BIOME && config.terrainBiome().isEmpty();
 		this.terrain = TerrainTransformer.resolveRegion(config).orElse(null);
+		if (!useTerrainShape && this.surface.size() > 1) {
+			List<Pair<Climate.ParameterPoint, Integer>> list = new ArrayList<>();
+			List<Climate.ParameterPoint> all = placementEntries(this.surface, config.biomePlacement());
+			List<Integer> owners = placementOwners(this.surface, config.biomePlacement());
+			for (int i = 0; i < all.size(); i++) {
+				list.add(Pair.of(all.get(i), owners.get(i)));
+			}
+			this.entries = new Climate.ParameterList<>(list);
+		} else {
+			this.entries = null;
+		}
 
 		List<float[]> boxList = new ArrayList<>();
 		List<Integer> owners = new ArrayList<>();
@@ -113,6 +129,9 @@ public final class BiomePicker {
 		if (this.surface.size() == 1) {
 			return this.surface.getFirst();
 		}
+		if (this.entries != null) {
+			return this.surface.get(this.entries.findValue(point));
+		}
 		float t = stretch(Climate.unquantizeCoord(point.temperature()), this.minT, this.maxT);
 		float h = stretch(Climate.unquantizeCoord(point.humidity()), this.minH, this.maxH);
 		float c = Climate.unquantizeCoord(point.continentalness());
@@ -140,6 +159,79 @@ public final class BiomePicker {
 			}
 		}
 		return this.surface.get(bestOwner);
+	}
+
+	/**
+	 * Climate entries of the surface biomes for vanilla style placement, in the order of
+	 * {@link #placementOwners}: the biomes' vanilla entries (or equal temperature and humidity cells), with
+	 * the per-biome adjustments applied. A data pack can use them as a multi noise biome source as they are.
+	 */
+	public static List<Climate.ParameterPoint> placementEntries(final List<Holder<Biome>> biomes, final BiomePlacement placement) {
+		List<Climate.ParameterPoint> result = new ArrayList<>();
+		forEachEntry(biomes, placement, (point, owner) -> result.add(point));
+		return result;
+	}
+
+	/** Which biome (index into {@code biomes}) each of {@link #placementEntries} belongs to. */
+	public static List<Integer> placementOwners(final List<Holder<Biome>> biomes, final BiomePlacement placement) {
+		List<Integer> result = new ArrayList<>();
+		forEachEntry(biomes, placement, (point, owner) -> result.add(owner));
+		return result;
+	}
+
+	private static void forEachEntry(
+		final List<Holder<Biome>> biomes, final BiomePlacement placement, final java.util.function.BiConsumer<Climate.ParameterPoint, Integer> out
+	) {
+		Climate.Parameter full = Climate.Parameter.span(-2.0F, 2.0F);
+		int columns = (int) Math.ceil(Math.sqrt(biomes.size()));
+		int rows = (int) Math.ceil(biomes.size() / (double) columns);
+		List<Integer> unknown = new ArrayList<>();
+		for (int i = 0; i < biomes.size(); i++) {
+			Optional<ResourceKey<Biome>> key = biomes.get(i).unwrapKey();
+			BiomePlacement.Adjustment adjustment = key.map(k -> placement.adjustment(k.identifier())).orElse(BiomePlacement.Adjustment.NONE);
+			List<Climate.ParameterPoint> points;
+			if (placement.mode() == BiomePlacement.Mode.EVEN) {
+				int column = i % columns;
+				int row = i / columns;
+				points = List.of(Climate.parameters(
+					Climate.Parameter.span(-1.0F + 2.0F * column / columns, -1.0F + 2.0F * (column + 1) / columns),
+					Climate.Parameter.span(-1.0F + 2.0F * row / rows, -1.0F + 2.0F * (row + 1) / rows),
+					full, full, full, full, 0.0F));
+			} else {
+				points = key.map(BiomePicker::surfacePoints).orElse(List.of());
+				if (points.isEmpty()) {
+					unknown.add(i);
+					continue;
+				}
+			}
+			for (Climate.ParameterPoint point : points) {
+				out.accept(adjust(point, adjustment), i);
+			}
+		}
+		// Biomes with no overworld data (nether, end, modded) get an equal share of the temperature axis.
+		for (int k = 0; k < unknown.size(); k++) {
+			int i = unknown.get(k);
+			BiomePlacement.Adjustment adjustment = biomes.get(i).unwrapKey()
+				.map(key -> placement.adjustment(key.identifier())).orElse(BiomePlacement.Adjustment.NONE);
+			out.accept(adjust(Climate.parameters(
+				Climate.Parameter.span(-1.0F + 2.0F * k / unknown.size(), -1.0F + 2.0F * (k + 1) / unknown.size()),
+				full, full, full, full, full, 0.0F), adjustment), i);
+		}
+	}
+
+	private static Climate.ParameterPoint adjust(final Climate.ParameterPoint point, final BiomePlacement.Adjustment adjustment) {
+		if (adjustment.equals(BiomePlacement.Adjustment.NONE)) {
+			return point;
+		}
+		return new Climate.ParameterPoint(
+			shift(point.temperature(), adjustment.temperature()), shift(point.humidity(), adjustment.humidity()),
+			point.continentalness(), point.erosion(), point.depth(), point.weirdness(),
+			point.offset() + Climate.quantizeCoord(adjustment.rarity()));
+	}
+
+	private static Climate.Parameter shift(final Climate.Parameter parameter, final float by) {
+		long delta = Climate.quantizeCoord(by);
+		return new Climate.Parameter(parameter.min() + delta, parameter.max() + delta);
 	}
 
 	private static float gap(final float value, final float min, final float max) {

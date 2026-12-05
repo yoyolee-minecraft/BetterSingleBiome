@@ -173,6 +173,15 @@ Minecraft **26.3** 的 Fabric 模組，提供更好的「單一生態域」世�
 
 可以同時選多個生態域，例如「沙漠＋莽原」或「平原＋草甸」。地形會取所有生態域區域的聯集；每個位置再依氣候選出最接近的生態域，所以每個生態域都會長在它在原版裡的地形上（草甸會在比平原高的地方）。溫度與濕度會拉伸到所選生態域涵蓋的範圍，讓它們分到合理的面積。
 
+地形改用原版、自訂或其他生態域的地形時，生態域的擺放方式和原版的多重噪聲生態來源相同：每個生態域帶著它在原版的氣候範圍（溫度、濕度、大陸性、侵蝕、奇異度），每個位置取最接近的那一個。之前的版本在這種情況只比較溫度和濕度，而且遇到範圍重疊時固定選清單裡的第一個，所以像「平原＋森林」這種溫濕度重疊的組合，後面的生態域幾乎不會出現。
+
+「生態分布 → 調整…」可以改：
+
+- **擺放方式**：「原版位置」（海洋在大陸性低的地方、山地在侵蝕低的地方）或「平均分配」（只看溫度和濕度，平均切成每個生態域一格）。
+- 每個生態域的**溫度偏移**、**濕度偏移**（整體移動它的氣候範圍）與**稀有度**（原版的 `offset`，越大面積越小）。
+
+這些結果就是一份多重噪聲生態來源的參數表，可以直接寫進資料包。
+
 生態域分布圖（4096×4096 格，越亮越高）：
 
 ![生態域分布](docs/biome_maps.png)
@@ -298,6 +307,7 @@ generator-settings={"biomes":["minecraft:desert","minecraft:savanna"],"fluid":"n
 | `continent` | 單一大陸：`radius` 半徑、`falloff` 邊緣過渡寬度、`roughness` 海岸線變化 0 到 1（省略時為 0，也就是圓形）、`outside` 為 `ocean` 或 `void`。省略就沒有大陸限制 |
 | `floating_islands` | 浮空島：`coverage` 0.05 到 0.95、`size` 0.2 到 5、`altitude` 32 到 1950（最底層）、`thickness` 4 到 160、`layers` 1 到 4（省略為 1）、`layer_spacing` 24 到 160（省略為 64）、`water` 島上水域（省略為 false）、`edges` 島嶼邊緣：`rim_drop` 0 到 48、`shore_width` 0.05 到 1、`underside_width` 0.1 到 1.5、`smoothing` 1 到 32、`lake_inset` 0.05 到 1（各欄省略時為預設值）。省略整個欄位就是一般地形 |
 | `climate_scale` | 氣候噪聲尺度：`temperature`、`humidity`、`continentalness`、`erosion`、`weirdness`，各 0.25 到 4，省略為 1 |
+| `biome_placement` | 生態分布（地形不是「符合生態域」時使用）：`mode` 為 `vanilla` 或 `even`，`adjustments` 以生態域 id 為鍵，每項有 `temperature`、`humidity`（各 -2 到 2）與 `rarity`（0 到 1），省略為原版位置 |
 | `world_height` | 地形的高度範圍 `min_y`、`height`。不用手動設定：載入時會依維度類型自動填入，和原版相同時省略 |
 | `structure_spacing` | 所有結構的間距倍率，0.1 到 8 |
 | `structure_set_spacing` | 個別結構組的間距倍率 |

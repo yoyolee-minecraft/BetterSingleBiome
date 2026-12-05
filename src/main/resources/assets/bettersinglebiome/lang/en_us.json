@@ -349,5 +349,22 @@
 	"bettersinglebiome.islands.edges.smoothing.tooltip": "How strongly the 3D noise is flattened near the rim. Higher is smoother; lower lets pillars and overhangs form.",
 	"bettersinglebiome.islands.edges.lake_inset": "Water inset",
 	"bettersinglebiome.islands.edges.lake_inset.tooltip": "How far in from the rim lakes, rivers and seas may start. Higher values leave a wider ring of land around the water.",
-	"bettersinglebiome.islands.edges.reset": "Reset edges"
+	"bettersinglebiome.islands.edges.reset": "Reset edges",
+	"bettersinglebiome.placement": "Biome placement",
+	"bettersinglebiome.placement.open": "Adjust…",
+	"bettersinglebiome.placement.title": "Biome placement",
+	"bettersinglebiome.placement.tooltip": "Where each of the chosen biomes goes. As in vanilla's multi noise biome source, every biome has climate ranges and each position gets the biome whose climate is closest.",
+	"bettersinglebiome.placement.follows_terrain": "With terrain that follows the biomes, the biomes are placed by that terrain and these settings are not used. Choose vanilla, custom or another biome's terrain to adjust them.",
+	"bettersinglebiome.placement.help": "Each position gets the biome whose climate (temperature, humidity, continentalness, erosion, weirdness) is closest, as in vanilla, so every chosen biome appears. Below you can move single biomes to warmer or wetter places or make them rarer. The preview updates when you return to the settings.",
+	"bettersinglebiome.placement.mode": "Placement",
+	"bettersinglebiome.placement.mode.tooltip": "Vanilla positions: each biome keeps its vanilla climate ranges, so oceans sit where continentalness is low and mountains where erosion is low. Spread evenly: only temperature and humidity count, split into one equal cell per biome, so the biomes get about the same area.",
+	"bettersinglebiome.placement.mode.vanilla": "Vanilla positions",
+	"bettersinglebiome.placement.mode.even": "Spread evenly",
+	"bettersinglebiome.placement.temperature": "Temperature shift",
+	"bettersinglebiome.placement.temperature.tooltip": "Moves the biome's temperature ranges. Positive: it appears in warmer places.",
+	"bettersinglebiome.placement.humidity": "Humidity shift",
+	"bettersinglebiome.placement.humidity.tooltip": "Moves the biome's humidity ranges. Positive: it appears in wetter places.",
+	"bettersinglebiome.placement.rarity": "Rarity",
+	"bettersinglebiome.placement.rarity.tooltip": "The multi noise offset: the higher it is, the closer other biomes win against it, so it covers less area.",
+	"bettersinglebiome.placement.reset": "Reset to vanilla positions"
 }
