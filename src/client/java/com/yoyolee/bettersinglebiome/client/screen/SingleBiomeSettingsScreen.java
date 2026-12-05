@@ -400,7 +400,7 @@ public class SingleBiomeSettingsScreen extends Screen {
 	private void addIslandRows(final List<RowList.Row> rows) {
 		CycleButton<Boolean> toggle = this.toggle(this.config.islands.isPresent(), value -> {
 			this.config.islands = value
-				? Optional.of(IslandSettings.defaults(this.context.worldgenLoadContext().lookupOrThrow(Registries.NOISE).getOrThrow(IslandSettings.NOISE)))
+				? Optional.of(IslandSettings.defaults(this.context.worldgenLoadContext().lookupOrThrow(Registries.NOISE)))
 				: Optional.empty();
 			this.rebuildRows();
 		});
@@ -452,7 +452,45 @@ public class SingleBiomeSettingsScreen extends Screen {
 			CycleButton<Boolean> water = this.toggle(islands.water(), value -> this.updateIslands(i -> i.withWater(value)));
 			water.setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.islands.water.tooltip")));
 			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.water"), water));
+			this.addIslandEdgeRows(rows, islands.edges());
 		}
+	}
+
+	/** A slider for one island edge parameter, shown with {@code format}. */
+	private RangeSlider edgeSlider(
+		final float min, final float max, final float value, final String format,
+		final java.util.function.BiFunction<com.yoyolee.bettersinglebiome.world.IslandEdges, Float, com.yoyolee.bettersinglebiome.world.IslandEdges> setter
+	) {
+		return new RangeSlider(RowList.WIDGET_WIDTH, Component.empty(), min, max, value, () -> min, () -> max,
+			changed -> this.updateIslands(i -> i.withEdges(setter.apply(i.edges(), (float) changed)))) {
+			@Override
+			protected void updateMessage() {
+				this.setMessage(Component.literal(String.format(java.util.Locale.ROOT, format, this.currentValue())));
+			}
+		};
+	}
+
+	private void addIslandEdgeRows(final List<RowList.Row> rows, final com.yoyolee.bettersinglebiome.world.IslandEdges edges) {
+		rows.add(RowList.header(this.font, Component.translatable("bettersinglebiome.islands.edges")));
+		record Edge(String key, RangeSlider slider) {
+		}
+		List<Edge> sliders = List.of(
+			new Edge("rim_drop", this.edgeSlider(0.0F, 48.0F, edges.rimDrop(), "%.0f", com.yoyolee.bettersinglebiome.world.IslandEdges::withRimDrop)),
+			new Edge("shore_width", this.edgeSlider(0.05F, 1.0F, edges.shoreWidth(), "%.2f", com.yoyolee.bettersinglebiome.world.IslandEdges::withShoreWidth)),
+			new Edge("underside_width", this.edgeSlider(0.1F, 1.5F, edges.undersideWidth(), "%.2f", com.yoyolee.bettersinglebiome.world.IslandEdges::withUndersideWidth)),
+			new Edge("smoothing", this.edgeSlider(1.0F, 32.0F, edges.smoothing(), "%.1f", com.yoyolee.bettersinglebiome.world.IslandEdges::withSmoothing)),
+			new Edge("lake_inset", this.edgeSlider(0.05F, 1.0F, edges.lakeInset(), "%.2f", com.yoyolee.bettersinglebiome.world.IslandEdges::withLakeInset)));
+		for (Edge edge : sliders) {
+			edge.slider().setTooltip(Tooltip.create(Component.translatable("bettersinglebiome.islands.edges." + edge.key() + ".tooltip")));
+			rows.add(RowList.row(this.font, Component.translatable("bettersinglebiome.islands.edges." + edge.key()), edge.slider()));
+		}
+		Button reset = Button.builder(Component.translatable("bettersinglebiome.islands.edges.reset"),
+			button -> {
+				this.updateIslands(i -> i.withEdges(com.yoyolee.bettersinglebiome.world.IslandEdges.DEFAULT));
+				this.rebuildRows();
+			}).width(RowList.WIDGET_WIDTH).build();
+		reset.active = !edges.equals(com.yoyolee.bettersinglebiome.world.IslandEdges.DEFAULT);
+		rows.add(RowList.row(this.font, Component.empty(), reset));
 	}
 
 	private int islandsOr(final java.util.function.ToIntFunction<IslandSettings> getter) {

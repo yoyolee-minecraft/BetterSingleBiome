@@ -77,16 +77,26 @@ public final class PreviewTerrain {
 
 	/** Terrain of a world with the given settings, all of it {@code biome}. */
 	public static PreviewTerrain of(final net.minecraft.core.RegistryAccess registries, final SingleBiomeConfig config, final Holder<Biome> biome, final long seed) {
-		NoiseGeneratorSettings settings = TerrainTransformer.transform(config.settings().value(), config);
+		PreviewTerrain terrain = ofSettings(registries, TerrainTransformer.transform(config.settings().value(), config), biome, seed);
+		// As the world's own feature filter does (see GenerationFilters).
+		terrain.carvers = config.carvers() && config.islands().filter(com.yoyolee.bettersinglebiome.world.IslandSettings::water).isEmpty();
+		return terrain;
+	}
+
+	/** Terrain generated with these noise settings, all of it {@code biome}. */
+	public static PreviewTerrain ofSettings(final net.minecraft.core.RegistryAccess registries, final NoiseGeneratorSettings settings,
+		final Holder<Biome> biome, final long seed) {
 		RandomState randomState = RandomState.create(registries.lookupOrThrow(Registries.NOISE), seed, settings);
 		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(biome), Holder.direct(settings));
 		LevelHeightAccessor bounds = LevelHeightAccessor.create(settings.noiseSettings().minY(), settings.noiseSettings().height());
 		return new PreviewTerrain(biome, generator, settings, randomState, bounds, PalettedContainerFactory.create(registries), seed);
 	}
 
+	/** Whether caves are carved; set before the first chunk is generated. */
+	private volatile boolean carvers = true;
+
 	private Aquifer.FluidPicker fluidPicker(final com.yoyolee.bettersinglebiome.mixin.NoiseBasedChunkGeneratorInvoker steps) {
-		com.yoyolee.bettersinglebiome.terrain.IslandWater water = com.yoyolee.bettersinglebiome.terrain.IslandWater.of(this.settings);
-		return water != null ? water.picker(this.randomState) : steps.bettersinglebiome$globalFluidPicker().get();
+		return steps.bettersinglebiome$globalFluidPicker().get();
 	}
 
 	public Holder<Biome> biome() {
@@ -176,10 +186,8 @@ public final class PreviewTerrain {
 			steps.bettersinglebiome$doFill(noiseChunk, chunk);
 			var rule = this.settings.materialRule().value();
 			steps.bettersinglebiome$buildSurface(chunk, noiseChunk, this.randomState, this.biomeManager, Set.of(this.biome), rule);
-			steps.bettersinglebiome$generateCarvers(chunk, Blender.empty(), noiseChunk, this.randomState, this.biomeManager, null, rule);
-			com.yoyolee.bettersinglebiome.terrain.IslandWater water = com.yoyolee.bettersinglebiome.terrain.IslandWater.of(this.settings);
-			if (water != null) {
-				water.seal(chunk, this.randomState, this.settings.defaultBlock());
+			if (this.carvers) {
+				steps.bettersinglebiome$generateCarvers(chunk, Blender.empty(), noiseChunk, this.randomState, this.biomeManager, null, rule);
 			}
 		}
 		return chunk;

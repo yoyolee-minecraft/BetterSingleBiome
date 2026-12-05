@@ -52,6 +52,10 @@ loom {
 			vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.file('gametest/junit.xml').get().asFile}"
 			// Lets the tests check files of the repository, such as the example data packs.
 			vmArg "-Dbettersinglebiome.projectDir=${project.projectDir}"
+			// ./gradlew runGametest -PtestFilter=<part of a test name> runs only the matching tests.
+			if (project.hasProperty("testFilter")) {
+				vmArg "-Dfabric-api.gametest.filter=${project.property('testFilter')}"
+			}
 			runDir "build/gametest"
 		}
 		// Drives the real client (needs a display, e.g. xvfb-run): ./gradlew runClientGametest

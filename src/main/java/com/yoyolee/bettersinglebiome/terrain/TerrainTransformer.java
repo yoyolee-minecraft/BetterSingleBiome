@@ -12,7 +12,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.core.Holder;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import com.yoyolee.bettersinglebiome.pack.NamedFunctions;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -52,11 +54,20 @@ public final class TerrainTransformer {
 	private TerrainTransformer() {
 	}
 
+	/** For previews: the functions are named, but only in memory. */
 	public static NoiseGeneratorSettings transform(final NoiseGeneratorSettings base, final SingleBiomeConfig config) {
+		return transform(base, config, new NamedFunctions(null, com.yoyolee.bettersinglebiome.BetterSingleBiome.MOD_ID, "preview"));
+	}
+
+	/**
+	 * The settings, with every function the mod builds that is used in more than one place named by
+	 * {@code names} (see NamedFunctions), so they are written once in a data pack.
+	 */
+	public static NoiseGeneratorSettings transform(final NoiseGeneratorSettings base, final SingleBiomeConfig config, final NamedFunctions names) {
 		Map<ResourceKey<DensityFunction>, DensityFunction> replacements = new HashMap<>();
 		ClimateScaler scaler = config.climateScale().isVanilla() ? null : new ClimateScaler(config.climateScale());
 		resolveRegion(config).ifPresent(region -> addTerrainReplacements(
-			base.noiseRouter(), region, resolveWeirdnessRegion(config).orElse(region), replacements, scaler
+			base.noiseRouter(), region, resolveWeirdnessRegion(config).orElse(region), replacements, scaler, names
 		));
 		if (!config.noiseCaves()) {
 			replacements.put(NoiseRouterData.NOODLE, DensityFunctions.constant(NO_CAVE));
@@ -64,28 +75,46 @@ public final class TerrainTransformer {
 
 		Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post = new HashMap<>();
 		addHeightScale(config.terrainHeight(), post);
-		config.continent().ifPresent(continent -> addContinent(base.noiseRouter(), continent, replacements, post));
+		DensityFunction coastDistance = config.continent().map(continent -> names.name("continent/coast_distance", coastDistance(continent))).orElse(null);
+		config.continent().ifPresent(continent -> addContinent(base.noiseRouter(), continent, coastDistance, replacements, post, names));
+		List<DensityFunction> masks = new java.util.ArrayList<>();
+		config.islands().ifPresent(islands -> {
+			for (int layer = 0; layer < islands.layers(); layer++) {
+				masks.add(names.name("islands/layer_" + layer + "/mask", islandMask(islands, layer)));
+			}
+		});
 		// Floating islands: one copy of the terrain per layer, each lifted to its own height.
 		int layers = config.islands().map(com.yoyolee.bettersinglebiome.world.IslandSettings::layers).orElse(1);
 		List<Rewriter> layerRewriters = new java.util.ArrayList<>();
 		for (int layer = 0; layer < layers; layer++) {
 			Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> layerPost = new HashMap<>(post);
 			final int index = layer;
-			config.islands().ifPresent(islands -> addIslandLift(islands, index, base.seaLevel(), layerPost));
-			layerRewriters.add(new Rewriter(replacements, layerPost, !config.noiseCaves(), HeightShift.of(base, config), scaler));
+			config.islands().ifPresent(islands -> addIslandLift(islands, index, masks.get(index), base.seaLevel(), layerPost, names));
+			layerRewriters.add(new Rewriter(replacements, layerPost, !config.noiseCaves(), HeightShift.of(base, config), scaler, names,
+				layers > 1 ? "layer_" + layer + "/" : ""));
 		}
 		Rewriter rewriter = layerRewriters.getFirst();
 		NoiseRouter router = base.noiseRouter();
 		DensityFunction finalDensity = null;
 		DensityFunction surfaceLevel = null;
 		List<IslandWater.Layer> waterLayers = new java.util.ArrayList<>();
+		boolean water = config.islands().filter(islands -> islands.water() && islands.taperedEdges()).isPresent();
 		for (int layer = 0; layer < layers; layer++) {
 			Rewriter layerRewriter = layerRewriters.get(layer);
-			DensityFunction density = islandShape(config, layer, voidOutside(config, layerRewriter.rewrite(router.finalDensity())));
 			DensityFunction surface = layerRewriter.rewrite(router.chunkSurfaceLevel());
-			final int index = layer;
-			config.islands().filter(islands -> islands.water() && islands.taperedEdges()).ifPresent(islands -> waterLayers.add(new IslandWater.Layer(
-				islands.layerAltitude(index), islandMask(islands, index), islandUnderside(islands, index, islandMask(islands, index)), surface)));
+			if (layers > 1) {
+				surface = names.name("layer_" + layer + "/surface_level", surface);
+			}
+			IslandWater.Layer waterLayer = null;
+			if (water) {
+				waterLayer = IslandWater.layer(config.islands().get(), layer, masks.get(layer), surface, names, "islands/layer_" + layer);
+				waterLayers.add(waterLayer);
+			}
+			DensityFunction density = islandShape(config, layer, masks, waterLayer,
+				voidOutside(config, coastDistance, layerRewriter.rewrite(router.finalDensity())));
+			if (layers > 1) {
+				density = names.name("layer_" + layer + "/final_density", density);
+			}
 			finalDensity = finalDensity == null ? density : DensityFunctions.max(finalDensity, density);
 			// The lowest estimate, so surface rules still treat the lower layers' tops as surface.
 			surfaceLevel = surfaceLevel == null ? surface : DensityFunctions.min(surfaceLevel, surface);
@@ -113,7 +142,7 @@ public final class TerrainTransformer {
 				rewriter.rewrite(aquifer.fluidLevelSpreadNoise()),
 				rewriter.rewrite(aquifer.lavaNoise()),
 				rewriter.rewrite(aquifer.exclusion()),
-				voidSurfaceLevel(config, rewriter.rewrite(aquifer.surfaceLevel()))
+				voidSurfaceLevel(config, coastDistance, rewriter.rewrite(aquifer.surfaceLevel()))
 			))
 			: Optional.empty();
 
@@ -122,7 +151,9 @@ public final class TerrainTransformer {
 			point.parameters().forEach((function, parameter) -> {
 				DensityFunction original = new DensityFunctions.HolderHolder(function);
 				DensityFunction rewritten = rewriter.rewrite(original);
-				parameters.put(rewritten == original ? function : Holder.direct(rewritten), parameter);
+				parameters.put(rewritten == original ? function
+					: rewritten instanceof DensityFunctions.HolderHolder(Holder<DensityFunction> named) ? named
+					: Holder.direct(rewritten), parameter);
 			});
 			return new SpawnTargetPoint(parameters);
 		}).toList();
@@ -140,6 +171,9 @@ public final class TerrainTransformer {
 		Holder<MaterialRule> materialRule = blocks.isEmpty()
 			? base.materialRule()
 			: Holder.direct(new BlockReplacementRule(new MaterialRule.HolderHolder(base.materialRule()), blocks));
+		if (!waterLayers.isEmpty()) {
+			materialRule = Holder.direct(IslandWater.materialRule(waterLayers, new MaterialRule.HolderHolder(materialRule), names));
+		}
 		NoiseGeneratorSettings result = new NoiseGeneratorSettings(
 			config.worldHeight().map(com.yoyolee.bettersinglebiome.world.WorldHeight::noiseSettings).orElse(base.noiseSettings()),
 			defaultBlock,
@@ -153,9 +187,6 @@ public final class TerrainTransformer {
 			base.useLegacyRandomSource(),
 			debug
 		);
-		if (!waterLayers.isEmpty()) {
-			IslandWater.register(result, new IslandWater(List.copyOf(waterLayers)));
-		}
 		return result;
 	}
 
@@ -184,7 +215,8 @@ public final class TerrainTransformer {
 
 	private static void addTerrainReplacements(
 		final NoiseRouter router, final ClimateRegion region, final ClimateRegion weirdnessRegion,
-		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements, final @org.jspecify.annotations.Nullable ClimateScaler scaler
+		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements, final @org.jspecify.annotations.Nullable ClimateScaler scaler,
+		final NamedFunctions names
 	) {
 		Optional<ResourceKey<DensityFunction>> continentsKey = referencedKey(router.continents());
 		Optional<ResourceKey<DensityFunction>> erosionKey = referencedKey(router.erosion());
@@ -196,16 +228,16 @@ public final class TerrainTransformer {
 		DensityFunction c = scaler == null ? router.continents() : scaler.rewrite(router.continents());
 		DensityFunction e = scaler == null ? router.erosion() : scaler.rewrite(router.erosion());
 		DensityFunction w = scaler == null ? router.ridges() : scaler.rewrite(router.ridges());
-		for (ClimateAxis axis : List.of(ClimateAxis.CONTINENTALNESS, ClimateAxis.EROSION, ClimateAxis.WEIRDNESS)) {
-			ResourceKey<DensityFunction> key = axis == ClimateAxis.CONTINENTALNESS ? continentsKey.get()
-				: axis == ClimateAxis.EROSION ? erosionKey.get()
-				: ridgesKey.get();
-			ClimateRegion axisRegion = axis == ClimateAxis.WEIRDNESS ? weirdnessRegion : region;
-			replacements.put(key, DensityFunctions.cache(new ClimateProjectionFunction(c, e, w, axisRegion, axis)));
-		}
+		VanillaProjection.Projector projector = VanillaProjection.projector(region, c, e, w, names, "climate");
+		VanillaProjection.Projector weirdnessProjector = weirdnessRegion.equals(region)
+			? projector
+			: VanillaProjection.projector(weirdnessRegion, c, e, w, names, "climate/weirdness_region");
+		replacements.put(continentsKey.get(), names.name("climate/continentalness", DensityFunctions.cache(projector.project(ClimateAxis.CONTINENTALNESS))));
+		replacements.put(erosionKey.get(), names.name("climate/erosion", DensityFunctions.cache(projector.project(ClimateAxis.EROSION))));
+		replacements.put(ridgesKey.get(), names.name("climate/weirdness", DensityFunctions.cache(weirdnessProjector.project(ClimateAxis.WEIRDNESS))));
 		// Peaks and valleys get their own projection (see ClimateRegion#project): continuous, and never
 		// inside the valley band that "rivers and coasts" removes.
-		replacements.put(NoiseRouterData.RIDGES_FOLDED, DensityFunctions.cache(new ClimateProjectionFunction(c, e, w, region, ClimateAxis.RIDGES_FOLDED)));
+		replacements.put(NoiseRouterData.RIDGES_FOLDED, names.name("climate/ridges_folded", DensityFunctions.cache(projector.project(ClimateAxis.RIDGES_FOLDED))));
 	}
 
 	/**
@@ -246,36 +278,36 @@ public final class TerrainTransformer {
 
 	/** Continentalness blends from the configured terrain to ocean between radius and radius + falloff. */
 	private static void addContinent(
-		final NoiseRouter router, final com.yoyolee.bettersinglebiome.world.ContinentSettings continent,
+		final NoiseRouter router, final com.yoyolee.bettersinglebiome.world.ContinentSettings continent, final DensityFunction coastDistance,
 		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements,
-		final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post
+		final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post, final NamedFunctions names
 	) {
 		Optional<ResourceKey<DensityFunction>> key = referencedKey(router.continents());
 		if (key.isEmpty()) {
 			LOGGER.warn("Noise settings have no named continentalness function, continent mode is skipped");
 			return;
 		}
-		DensityFunction blend = DensityFunctions.cache(DensityFunctions.clampedMap(
-			coastDistance(continent), continent.radius(), continent.edge(), 0.0F, 1.0F
-		));
+		DensityFunction blend = names.name("continent/blend", DensityFunctions.cache(DensityFunctions.clampedMap(
+			coastDistance, continent.radius(), continent.edge(), 0.0F, 1.0F
+		)));
 		// Around the void the land only drops to coast level: there is no sea there to fill a sea floor.
 		float target = continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID ? COAST_CONTINENTALNESS : OCEAN_CONTINENTALNESS;
 		java.util.function.UnaryOperator<DensityFunction> toOcean =
 			continents -> DensityFunctions.cache(DensityFunctions.lerp(blend, continents, DensityFunctions.constant(target)));
 		DensityFunction replaced = replacements.get(key.get());
 		if (replaced != null) {
-			replacements.put(key.get(), toOcean.apply(replaced));
+			replacements.put(key.get(), names.name("continent/continentalness", toOcean.apply(replaced)));
 		} else {
 			post.put(key.get(), toOcean);
 		}
 	}
 
 	/** In void mode nothing solid exists beyond the continent's edge. */
-	private static DensityFunction voidOutside(final SingleBiomeConfig config, final DensityFunction finalDensity) {
+	private static DensityFunction voidOutside(final SingleBiomeConfig config, final DensityFunction coastDistance, final DensityFunction finalDensity) {
 		return config.continent()
 			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
 			.map(continent -> DensityFunctions.min(finalDensity, DensityFunctions.clampedMap(
-				coastDistance(continent), continent.edge() - 8, continent.edge(), 64.0F, -64.0F
+				coastDistance, continent.edge() - 8, continent.edge(), 64.0F, -64.0F
 			)))
 			.orElse(finalDensity);
 	}
@@ -285,30 +317,32 @@ public final class TerrainTransformer {
 	 * leaves floating lava in the void. A surface level far below the world makes it fall back to the
 	 * (empty) global fluid there.
 	 */
-	private static DensityFunction voidSurfaceLevel(final SingleBiomeConfig config, final DensityFunction surfaceLevel) {
+	private static DensityFunction voidSurfaceLevel(final SingleBiomeConfig config, final DensityFunction coastDistance, final DensityFunction surfaceLevel) {
 		return config.continent()
 			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
 			.map(continent -> DensityFunctions.min(surfaceLevel, DensityFunctions.clampedMap(
-				coastDistance(continent), continent.radius() - 1, continent.radius(), 4096.0F, -4096.0F
+				coastDistance, continent.radius() - 1, continent.radius(), 4096.0F, -4096.0F
 			)))
 			.orElse(surfaceLevel);
 	}
 
 	/** Raises the whole terrain so that its sea level sits at the altitude of an island layer. */
 	private static void addIslandLift(
-		final com.yoyolee.bettersinglebiome.world.IslandSettings islands, final int layer, final int seaLevel,
-		final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post
+		final com.yoyolee.bettersinglebiome.world.IslandSettings islands, final int layer, final DensityFunction mask, final int seaLevel,
+		final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post, final NamedFunctions names
 	) {
 		// One unit of offset moves the surface by 128 blocks (the depth gradient spans 3 units over 384 blocks).
 		float lift = (islands.layerAltitude(layer) - seaLevel) / 128.0F;
 		// Towards an island's rim the terrain settles to the island's base level, the way vanilla land
 		// slopes down to a coast, so islands get gentle edges instead of cliffs.
-		DensityFunction inland = DensityFunctions.cache(DensityFunctions.clampedMap(islandMask(islands, layer), 0.0F, 0.45F, 0.0F, 1.0F));
-		// The rim itself sits RIM_SLOPE blocks below the base level, so the land slopes gently down to the
+		com.yoyolee.bettersinglebiome.world.IslandEdges edges = islands.edges();
+		DensityFunction inland = names.name("islands/layer_" + layer + "/inland",
+			DensityFunctions.cache(DensityFunctions.clampedMap(mask, 0.0F, edges.shoreWidth(), 0.0F, 1.0F)));
+		// The rim itself sits rimDrop blocks below the base level, so the land slopes gently down to the
 		// edge, where it meets the underside (see islandShape).
-		DensityFunction rimLevel = DensityFunctions.constant(NoiseRouterData.GLOBAL_OFFSET + lift - (islands.taperedEdges() ? RIM_SLOPE / 128.0F : 0.0F));
+		DensityFunction rimLevel = DensityFunctions.constant(NoiseRouterData.GLOBAL_OFFSET + lift - (islands.taperedEdges() ? edges.rimDrop() / 128.0F : 0.0F));
 		// A high factor squashes the 3D noise, so rims stay smooth instead of growing stone spires.
-		DensityFunction rimFactor = DensityFunctions.constant(8.0F);
+		DensityFunction rimFactor = DensityFunctions.constant(edges.smoothing());
 		for (OverworldFunctionSet<ResourceKey<DensityFunction>> set : FUNCTION_SETS) {
 			java.util.function.UnaryOperator<DensityFunction> previous = post.getOrDefault(set.offset(), java.util.function.UnaryOperator.identity());
 			post.put(set.offset(), offset -> DensityFunctions.lerp(
@@ -352,13 +386,16 @@ public final class TerrainTransformer {
 		if (!islands.taperedEdges()) {
 			return legacyUnderside(islands, layer, mask);
 		}
+		float width = islands.edges().undersideWidth();
+		float rimDrop = islands.edges().rimDrop();
+		// Slope 2.63 / width at the rim (3.757 for the default 0.7), flat where the full depth is reached.
 		CubicSpline<SplineFunction.Coordinate> depth = CubicSpline.builder(new SplineFunction.Coordinate(mask))
-			.addPoint(0.0F, 0.0F, 3.757F)
-			.addPoint(0.7F, 1.0F, 0.0F)
+			.addPoint(0.0F, 0.0F, 2.63F / width)
+			.addPoint(width, 1.0F, 0.0F)
 			.build();
 		return DensityFunctions.sub(
-			DensityFunctions.constant(islands.layerAltitude(layer) - RIM_DROP),
-			DensityFunctions.mul(DensityFunctions.spline(depth), DensityFunctions.constant(Math.max(islands.thickness() - RIM_DROP, 4.0F)))
+			DensityFunctions.constant(islands.layerAltitude(layer) - rimDrop),
+			DensityFunctions.mul(DensityFunctions.spline(depth), DensityFunctions.constant(Math.max(islands.thickness() - rimDrop, 4.0F)))
 		);
 	}
 
@@ -375,24 +412,20 @@ public final class TerrainTransformer {
 		return DensityFunctions.sub(DensityFunctions.constant(islands.layerAltitude(layer) - 3.0F), depth);
 	}
 
-	/** How far the land sinks towards an island's rim, before the top curves down to meet the underside. */
-	private static final float RIM_SLOPE = 10.0F;
-
-	/** How far below an island's base level its rim lies, where top and underside meet. */
-	private static final float RIM_DROP = RIM_SLOPE;
-
 	/**
-	 * Highest the terrain may reach: at the rim the island's base level less {@link #RIM_DROP}, so the
+	 * Highest the terrain may reach: at the rim the island's base level less the rim drop, so the
 	 * top curves down to meet the underside; a little further in there is no limit any more.
 	 */
 	private static DensityFunction islandTop(final com.yoyolee.bettersinglebiome.world.IslandSettings islands, final int layer, final DensityFunction mask) {
+		// Laid out for the default shore width of 0.45 and stretched to the configured one.
+		float stretch = islands.edges().shoreWidth() / 0.45F;
 		CubicSpline<SplineFunction.Coordinate> rise = CubicSpline.builder(new SplineFunction.Coordinate(mask))
 			.addPoint(0.0F, 0.0F, 0.0F)
-			.addPoint(0.1F, 7.0F, 90.0F)
-			.addPoint(0.25F, 34.0F, 260.0F)
-			.addPoint(0.45F, 400.0F, 0.0F)
+			.addPoint(0.1F * stretch, 7.0F, 90.0F / stretch)
+			.addPoint(0.25F * stretch, 34.0F, 260.0F / stretch)
+			.addPoint(0.45F * stretch, 400.0F, 0.0F)
 			.build();
-		return DensityFunctions.add(DensityFunctions.constant(islands.layerAltitude(layer) - RIM_DROP), DensityFunctions.spline(rise));
+		return DensityFunctions.add(DensityFunctions.constant(islands.layerAltitude(layer) - islands.edges().rimDrop()), DensityFunctions.spline(rise));
 	}
 
 	private static final float[] LAYER_NOISE_SHIFT = {0.0F, 4000.0F, -8000.0F, 12000.0F};
@@ -410,12 +443,15 @@ public final class TerrainTransformer {
 	 * Cuts the lifted terrain into islands: solid only above an underside that hangs deeper towards the
 	 * island's middle, and below a cap that pulls the surface down near the island's edge.
 	 */
-	private static DensityFunction islandShape(final SingleBiomeConfig config, final int layer, final DensityFunction finalDensity) {
+	private static DensityFunction islandShape(
+		final SingleBiomeConfig config, final int layer, final List<DensityFunction> masks, final IslandWater.@org.jspecify.annotations.Nullable Layer water,
+		final DensityFunction finalDensity
+	) {
 		if (config.islands().isEmpty()) {
 			return finalDensity;
 		}
 		com.yoyolee.bettersinglebiome.world.IslandSettings islands = config.islands().get();
-		DensityFunction mask = islandMask(islands, layer);
+		DensityFunction mask = masks.get(layer);
 		DensityFunction y = DensityFunctions.yClampedGradient(-2048, 2048, -2048.0F, 2048.0F);
 		DensityFunction underside = islandUnderside(islands, layer, mask);
 		DensityFunction aboveUnderside = DensityFunctions.mul(DensityFunctions.sub(y, underside), DensityFunctions.constant(1.0F / 16.0F));
@@ -424,32 +460,16 @@ public final class TerrainTransformer {
 			// instead of ending in cliffs. Hills of a lower layer may grow up into the island above and join it.
 			DensityFunction belowCap = DensityFunctions.mul(DensityFunctions.sub(islandTop(islands, layer, mask), y), DensityFunctions.constant(1.0F / 16.0F));
 			DensityFunction shaped = DensityFunctions.min(finalDensity, DensityFunctions.min(aboveUnderside, belowCap));
-			if (!islands.water()) {
+			if (water == null) {
 				return shaped;
 			}
-			// See IslandWater. A ring of land between the water and the rim reaches one block above the
-			// water level, so lakes and seas cannot spill over the edge.
-			float level = islands.layerAltitude(layer);
-			DensityFunction ring = DensityFunctions.min(
-				DensityFunctions.clampedMap(mask, IslandWater.INTERIOR - 0.17F, IslandWater.INTERIOR - 0.13F, -1.0F, 1.0F),
-				DensityFunctions.clampedMap(mask, IslandWater.INTERIOR + 0.01F, IslandWater.INTERIOR + 0.05F, 1.0F, -1.0F)
-			);
-			DensityFunction lip = DensityFunctions.min(DensityFunctions.min(
-				DensityFunctions.mul(DensityFunctions.sub(DensityFunctions.constant(level + 1.0F), y), DensityFunctions.constant(1.0F / 16.0F)),
-				aboveUnderside), ring);
-			// Where water may be, the underside is sealed with solid rock, so it cannot leak through.
-			// Steep on both sides, so interpolation between noise cells (8 blocks tall) cannot thin it out.
-			DensityFunction skin = DensityFunctions.min(DensityFunctions.min(
-				DensityFunctions.mul(DensityFunctions.sub(y, underside), DensityFunctions.constant(0.5F)),
-				DensityFunctions.mul(DensityFunctions.sub(DensityFunctions.add(underside, DensityFunctions.constant(IslandWater.SKIN)), y), DensityFunctions.constant(0.5F))),
-				DensityFunctions.clampedMap(mask, IslandWater.INTERIOR - 0.07F, IslandWater.INTERIOR - 0.03F, -1.0F, 1.0F));
-			return DensityFunctions.max(shaped, DensityFunctions.max(lip, skin));
+			return IslandWater.shapeBasin(shaped, water, y, aboveUnderside);
 		}
 		// 0.9.x and older: a vertical cut at the island's edge, and a gap under the island of the next layer.
 		int altitude = islands.layerAltitude(layer);
 		DensityFunction cap = DensityFunctions.clampedMap(mask, 0.0F, 0.08F, altitude + 4.0F, altitude + 400.0F);
 		if (layer + 1 < islands.layers()) {
-			DensityFunction upperMask = islandMask(islands, layer + 1);
+			DensityFunction upperMask = masks.get(layer + 1);
 			DensityFunction belowUpper = DensityFunctions.add(
 				DensityFunctions.sub(legacyUnderside(islands, layer + 1, upperMask), DensityFunctions.constant(LEGACY_LAYER_GAP)),
 				DensityFunctions.clampedMap(upperMask, -0.06F, 0.0F, 400.0F, 0.0F)
@@ -491,14 +511,22 @@ public final class TerrainTransformer {
 		private final @org.jspecify.annotations.Nullable HeightShift height;
 		private final @org.jspecify.annotations.Nullable ClimateScaler scaler;
 		private final Map<DensityFunction, DensityFunction> memo = new IdentityHashMap<>();
+		private final NamedFunctions names;
+		private final String path;
+		/** References to the same function share one rewrite, so it is named once. */
+		private final Map<ResourceKey<DensityFunction>, DensityFunction> byKey = new HashMap<>();
 
 		private Rewriter(
 			final Map<ResourceKey<DensityFunction>, DensityFunction> replacements,
 			final Map<ResourceKey<DensityFunction>, java.util.function.UnaryOperator<DensityFunction>> post,
 			final boolean removeCaves,
 			final @org.jspecify.annotations.Nullable HeightShift height,
-			final @org.jspecify.annotations.Nullable ClimateScaler scaler
+			final @org.jspecify.annotations.Nullable ClimateScaler scaler,
+			final NamedFunctions names,
+			final String path
 		) {
+			this.names = names;
+			this.path = path;
 			this.height = height;
 			this.scaler = scaler;
 			this.replacements = replacements;
@@ -526,8 +554,22 @@ public final class TerrainTransformer {
 			if (key.isPresent() && this.keys.contains(key.get())) {
 				return this.replacements.get(key.get());
 			}
+			if (key.isPresent() && this.byKey.containsKey(key.get())) {
+				return this.byKey.get(key.get());
+			}
+			DensityFunction result = this.rewriteReference(function, key);
+			key.ifPresent(k -> this.byKey.put(k, result));
+			return result;
+		}
+
+		private DensityFunction rewriteReference(final DensityFunction function, final Optional<ResourceKey<DensityFunction>> key) {
 			if (key.isPresent() && this.post.containsKey(key.get())) {
-				return this.post.get(key.get()).apply(function.rewriteChildren(this));
+				return this.name(key.get(), this.post.get(key.get()).apply(function.rewriteChildren(this)));
+			}
+			if (key.isPresent()) {
+				// A reshaped vanilla function keeps its vanilla name below the pack's prefix.
+				DensityFunction rewritten = function.rewriteChildren(this);
+				return rewritten == function ? function : this.name(key.get(), rewritten);
 			}
 			if (this.scaler != null && function instanceof NoiseFunction noise) {
 				return this.scaler.rewrite(noise);
@@ -544,6 +586,12 @@ public final class TerrainTransformer {
 				return this.rewrite(choice.input());
 			}
 			return function.rewriteChildren(this);
+		}
+
+		private DensityFunction name(final ResourceKey<DensityFunction> key, final DensityFunction function) {
+			Identifier id = key.identifier();
+			String vanillaPath = id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE) ? id.getPath() : id.getNamespace() + "/" + id.getPath();
+			return this.names.name(this.path + vanillaPath, function);
 		}
 	}
 

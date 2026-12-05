@@ -98,12 +98,6 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 	)
 	private Object bettersinglebiome$dryVoidCoast(final Object original, @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) final net.minecraft.world.level.levelgen.RandomState randomState) {
 		SingleBiomeConfig config = this.bettersinglebiome$config;
-		if (config != null && config.islands().isPresent()) {
-			// Floating islands: water only in the islands' lakes, rivers and seas, if they have them.
-			NoiseGeneratorSettings settings = this.bettersinglebiome$effectiveOrNull();
-			com.yoyolee.bettersinglebiome.terrain.IslandWater water = settings == null ? null : com.yoyolee.bettersinglebiome.terrain.IslandWater.of(settings);
-			return water == null ? original : water.picker(randomState);
-		}
 		if (config == null || !(original instanceof Aquifer.FluidPicker picker)) {
 			return original;
 		}
@@ -207,20 +201,6 @@ public abstract class NoiseBasedChunkGeneratorMixin extends ChunkGenerator {
 		Holder<NoiseGeneratorSettings> base = this.bettersinglebiome$baseSettings;
 		if (base != null) {
 			cir.setReturnValue(this.bettersinglebiome$effectiveSettings(base));
-		}
-	}
-
-	@Inject(method = "generateCarvers", at = @At("TAIL"))
-	private void bettersinglebiome$sealIslandWater(
-		final net.minecraft.world.level.chunk.ChunkAccess chunk, final net.minecraft.world.level.levelgen.blending.Blender blender,
-		final net.minecraft.world.level.levelgen.NoiseChunk noiseChunk, final net.minecraft.world.level.levelgen.RandomState randomState,
-		final net.minecraft.world.level.biome.BiomeManager biomeManager, final net.minecraft.server.level.@Nullable WorldGenRegion region,
-		final net.minecraft.world.level.levelgen.material.rule.MaterialRule materialRule, final CallbackInfo ci
-	) {
-		NoiseGeneratorSettings settings = this.bettersinglebiome$effectiveOrNull();
-		com.yoyolee.bettersinglebiome.terrain.IslandWater water = settings == null ? null : com.yoyolee.bettersinglebiome.terrain.IslandWater.of(settings);
-		if (water != null) {
-			water.seal(chunk, randomState, settings.defaultBlock());
 		}
 	}
 

@@ -160,7 +160,7 @@
 	"bettersinglebiome.islands.altitude": "Lowest layer altitude",
 	"bettersinglebiome.islands.thickness": "Underside depth",
 	"bettersinglebiome.islands.water": "Water on islands",
-	"bettersinglebiome.islands.water.tooltip": "Lakes, rivers and seas in the middle of large islands, at the layer's base height. A ring of land above the water keeps it from running off the island. Rivers and seas come from the terrain itself: turn on rivers and coasts, or use vanilla terrain, to get rivers.",
+	"bettersinglebiome.islands.water.tooltip": "Lakes, rivers and seas inside the islands, at a fixed water level: the layer's base height. Lakes and rivers follow noises of their own, and land that would lie below the water level becomes sea. A bank one block above the water always surrounds it, so nothing spills off the island; cave carvers are turned off so they cannot cut through lake beds.",
 	"bettersinglebiome.islands.layers": "Island layers",
 	"bettersinglebiome.islands.layers.tooltip": "How many layers of islands hang above each other. Each layer has its own island pattern, so islands overlap only here and there.",
 	"bettersinglebiome.islands.layer_spacing": "Layer spacing",
@@ -337,5 +337,17 @@
 	"bettersinglebiome.feature_preview.dots": "%s places in 64 chunks (%s per chunk), Y %s to %s",
 	"bettersinglebiome.feature_preview.no_dots": "No places in 64 chunks: the feature is rare or its filters reject this terrain.",
 	"bettersinglebiome.feature_preview.dots_failed": "Could not compute where it lands: %s",
-	"bettersinglebiome.feature_preview.cut": "Cut open"
+	"bettersinglebiome.feature_preview.cut": "Cut open",
+	"bettersinglebiome.islands.edges": "Island edges",
+	"bettersinglebiome.islands.edges.rim_drop": "Rim drop",
+	"bettersinglebiome.islands.edges.rim_drop.tooltip": "How many blocks below the layer's base height the rim of an island lies, where its top meets its underside. Higher values make the land sink further towards the edge.",
+	"bettersinglebiome.islands.edges.shore_width": "Shore width",
+	"bettersinglebiome.islands.edges.shore_width.tooltip": "How far in from the rim the land climbs back to the configured terrain. Small values give steep edges, large values a wide gentle slope. Measured on the island noise, so it scales with the island size.",
+	"bettersinglebiome.islands.edges.underside_width": "Underside shape",
+	"bettersinglebiome.islands.edges.underside_width.tooltip": "How far in from the rim the underside reaches its full depth. Small values give a flat bottom with a steep rim, large values a pointed, cone-like bottom.",
+	"bettersinglebiome.islands.edges.smoothing": "Edge smoothing",
+	"bettersinglebiome.islands.edges.smoothing.tooltip": "How strongly the 3D noise is flattened near the rim. Higher is smoother; lower lets pillars and overhangs form.",
+	"bettersinglebiome.islands.edges.lake_inset": "Water inset",
+	"bettersinglebiome.islands.edges.lake_inset.tooltip": "How far in from the rim lakes, rivers and seas may start. Higher values leave a wider ring of land around the water.",
+	"bettersinglebiome.islands.edges.reset": "Reset edges"
 }

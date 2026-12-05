@@ -1,149 +1,151 @@
 package com.yoyolee.bettersinglebiome.terrain;
 
-import com.google.common.collect.MapMaker;
+import com.yoyolee.bettersinglebiome.pack.NamedFunctions;
+import com.yoyolee.bettersinglebiome.world.IslandSettings;
 import java.util.List;
-import java.util.Map;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.levelgen.Aquifer;
-import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
-import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
-import org.jspecify.annotations.Nullable;
+import net.minecraft.world.level.levelgen.densityfunction.DensityFunctions;
+import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
+import net.minecraft.world.level.levelgen.material.rule.OreVeinRule;
+import net.minecraft.world.level.levelgen.material.rule.SequenceRule;
 
 /**
- * Lakes, rivers and seas on floating islands.
+ * Lakes, rivers and seas on floating islands, built from data pack parts only.
  *
- * <p>Each layer has its own water level: its base height, where vanilla's sea level was lifted to. Water
- * fills the air below that level only
+ * <p>Each layer has a fixed water level, its base height. A per-layer value, the "wetness", is positive
+ * where water belongs: in lakes (a lake noise above a threshold), along rivers (a second noise close to
+ * zero) and where the reshaped terrain would sink below the water level (seas), but only deep enough
+ * inside an island ({@code lake_inset} on the island mask). Where it is positive
  * <ul>
- * <li>deep inside an island ({@link #INTERIOR}), where the terrain is vanilla's own and not lowered
- *     towards the rim; a ring of land around that part is raised above the water (see
- *     TerrainTransformer.islandShape), so nothing can run off the edge,</li>
- * <li>in columns whose estimated surface is near or below the water level, so caves under dry land stay
- *     dry, and</li>
- * <li>above a skin of rock that seals the island's underside there.</li>
+ * <li>the terrain is cut off above the water level and filled with rock from the underside up to one
+ *     block below it, so the top of the land is exactly flat there;</li>
+ * <li>a material rule turns the top {@code depth} blocks of that rock into water, and the block under
+ *     the deepest water into sand. The rule is an {@code ore_vein} rule that reads a density function:
+ *     with no richness it always places its filler block where the density is at least 1, and leaves
+ *     the block to the next rule where it is 0 or less. So the water is placed by the very same function
+ *     that shaped the basin.</li>
  * </ul>
- * Rivers and seas come from vanilla's own terrain: river valleys and ocean floors that sink below the
- * water level. Aetherial Islands (MIT) keeps vanilla's sea level for every layer and restricts rivers to
- * the inside of its islands; the island interior rule here follows that idea.
+ * Where the wetness is just below zero, a bank of land reaches one block above the water level, so the
+ * water is enclosed on every side and nothing spills over the island's edge.
+ *
+ * <p>Aetherial Islands (MIT, see THIRD_PARTY_NOTICES.md) also restricts water to the inside of its islands
+ * and gives every water body a fixed level; it draws lakes and rivers from noise bands the same way.
  */
 public final class IslandWater {
-	/** Island mask beyond which water may appear. */
-	public static final float INTERIOR = 0.47F;
-	/** Thickness of the sealed rock under water. */
-	public static final int SKIN = 8;
-	/** How far above the water level an estimated surface may be and still count as a lake bed. */
-	private static final int SURFACE_TOLERANCE = 4;
+	/** Lake noise above this is a lake. */
+	private static final float LAKE_THRESHOLD = 0.45F;
+	/** River noise closer to zero than this is a river. */
+	private static final float RIVER_WIDTH = 0.03F;
+	/** How far below zero the wetness still raises a bank: wide enough to be at least a block wide. */
+	private static final float BANK = 0.1F;
+	/** Blocks below the water level per unit of wetness for seas. */
+	private static final float SEA_SCALE = 128.0F;
+	/** Lake and river noise are multiplied by this before they become wetness. */
+	private static final float NOISE_SCALE = 0.25F;
+	/** Deepest water, in blocks. */
+	private static final float MAX_DEPTH = 12.0F;
+	private static final float WET_OFFSET = 0.00037F;
+	/** Makes a wetness of a tiny fraction already count as fully in or out. */
+	private static final float STEEP = 1024.0F;
+	/** Per block: steep enough that the land ends exactly between two blocks. */
+	private static final float LEVEL_STEEPNESS = 64.0F;
+	/** Lake and river noise of each layer is read far from the other layers', so they do not line up. */
+	private static final float[] LAYER_SHIFT = {0.0F, 5300.0F, -10600.0F, 15900.0F};
 
-	private static final Map<NoiseGeneratorSettings, IslandWater> BY_SETTINGS = new MapMaker().weakKeys().makeMap();
-	private static final Aquifer.FluidStatus NONE = new Aquifer.FluidStatus(Integer.MIN_VALUE, Blocks.AIR.defaultBlockState());
-
-	private final List<Layer> layers;
-
-	private static int[] filled(final int size, final int value) {
-		int[] array = new int[size];
-		java.util.Arrays.fill(array, value);
-		return array;
+	private IslandWater() {
 	}
 
-	record Layer(int level, DensityFunction mask, DensityFunction underside, DensityFunction surface) {
-		/** Lowest Y water may fill in this column, or MAX_VALUE if the column holds no water. */
-		int bottom(final RandomState randomState, final int x, final int z) {
-			if (randomState.sampleBlockValueUncached(this.mask, x, 0, z) > INTERIOR
-				&& randomState.sampleBlockValueUncached(this.surface, x, 0, z) < this.level + SURFACE_TOLERANCE) {
-				return (int) Math.ceil(randomState.sampleBlockValueUncached(this.underside, x, 0, z)) + SKIN;
-			}
-			return Integer.MAX_VALUE;
-		}
+	/** Water of one island layer: its level, wetness (see above) and water depth in blocks. */
+	public record Layer(int level, DensityFunction wetness, DensityFunction depth) {
+	}
+
+	private static DensityFunction noise2d(final net.minecraft.core.Holder<net.minecraft.world.level.levelgen.synth.NormalNoise> noise, final int layer) {
+		return layer == 0
+			? DensityFunctions.noise(noise, 1.0, 0.0)
+			: DensityFunctions.shiftedNoise2d(DensityFunctions.constant(LAYER_SHIFT[layer]), DensityFunctions.constant(-LAYER_SHIFT[layer]), 1.0, noise);
+	}
+
+	public static Layer layer(
+		final IslandSettings islands, final int layer, final DensityFunction mask, final DensityFunction surface, final NamedFunctions names, final String path
+	) {
+		int level = islands.layerAltitude(layer);
+		// Scaled down so that from one block to the next the wetness changes by less than the bank is wide.
+		DensityFunction lake = DensityFunctions.mul(DensityFunctions.add(noise2d(islands.lakeNoise(), layer), DensityFunctions.constant(-LAKE_THRESHOLD)),
+			DensityFunctions.constant(NOISE_SCALE));
+		DensityFunction river = DensityFunctions.mul(DensityFunctions.add(DensityFunctions.constant(RIVER_WIDTH), noise2d(islands.riverNoise(), layer).abs().negate()),
+			DensityFunctions.constant(NOISE_SCALE));
+		// Land that would lie below the water level anyway, by the terrain's own surface estimate. The
+		// estimate moves in steps of a noise cell (8 blocks); scaled down this far, one step stays smaller
+		// than the bank, so a step never jumps over it.
+		DensityFunction belowLevel = DensityFunctions.sub(DensityFunctions.constant(level - 2.0F), surface);
+		DensityFunction sea = DensityFunctions.mul(belowLevel, DensityFunctions.constant(1.0F / SEA_SCALE));
+		DensityFunction inside = DensityFunctions.add(mask, DensityFunctions.constant(-islands.edges().lakeInset()));
+		DensityFunction wetness = names.name(path + "/wetness", DensityFunctions.cache(
+			DensityFunctions.min(DensityFunctions.max(DensityFunctions.max(lake, river), sea), inside)));
+		// The depth may change abruptly: under the water level a wet column is rock or water all the way.
+		DensityFunction depth = names.name(path + "/water_depth", DensityFunctions.cache(DensityFunctions.add(
+			DensityFunctions.add(DensityFunctions.mul(wetness, DensityFunctions.constant(24.0F / NOISE_SCALE)), DensityFunctions.constant(1.0F)),
+			DensityFunctions.mul(belowLevel.clamp(0.0F, 64.0F), DensityFunctions.constant(0.5F))).clamp(1.0F, MAX_DEPTH)));
+		return new Layer(level, wetness, depth);
 	}
 
 	/**
-	 * Refills the sealed rock under the water where cave carvers cut through it, and turns water that
-	 * touches a carved cave into rock. Runs after the carvers, which would otherwise open a way from a lake
-	 * into the void below the island. Neighbouring chunks are not visible here, so a cave right at a chunk
-	 * border can still meet the water.
+	 * Steeply positive where the column is wet, negative where it is not. The wetness is often exactly 0
+	 * (the surface estimate it is built from moves in steps), which would be neither: the tiny offset is no
+	 * multiple of a power of two, so the wetness never equals it.
 	 */
-	public void seal(final net.minecraft.world.level.chunk.ChunkAccess chunk, final RandomState randomState, final net.minecraft.world.level.block.state.BlockState rock) {
-		net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
-		int minX = chunk.getPos().getMinBlockX();
-		int minZ = chunk.getPos().getMinBlockZ();
-		for (int dx = 0; dx < 16; dx++) {
-			for (int dz = 0; dz < 16; dz++) {
-				for (Layer layer : this.layers) {
-					int bottom = layer.bottom(randomState, minX + dx, minZ + dz);
-					if (bottom == Integer.MAX_VALUE) {
-						continue;
-					}
-					for (int y = Math.max(bottom - SKIN, chunk.getMinY()); y < bottom && y <= chunk.getMaxY(); y++) {
-						pos.set(minX + dx, y, minZ + dz);
-						if (chunk.getBlockState(pos).isAir()) {
-							chunk.setBlockState(pos, rock, 0);
-						}
-					}
-					// A cave beside or below the water could lead into the void: plug it with rock.
-					for (int y = Math.max(bottom, chunk.getMinY()); y < layer.level && y <= chunk.getMaxY(); y++) {
-						pos.set(minX + dx, y, minZ + dz);
-						if (!chunk.getFluidState(pos).isEmpty() && opensToAir(chunk, pos, dx, dz)) {
-							chunk.setBlockState(pos, rock, 0);
-						}
-					}
-				}
-			}
+	private static DensityFunction wet(final Layer layer) {
+		return DensityFunctions.mul(DensityFunctions.add(layer.wetness(), DensityFunctions.constant(-WET_OFFSET)), DensityFunctions.constant(STEEP));
+	}
+
+	/** Positive (steeply) for blocks below {@code level}, negative from {@code level} up. */
+	private static DensityFunction below(final DensityFunction y, final float level) {
+		return DensityFunctions.add(DensityFunctions.mul(y, DensityFunctions.constant(-LEVEL_STEEPNESS)), DensityFunctions.constant((level - 0.5F) * LEVEL_STEEPNESS));
+	}
+
+	/**
+	 * The island's density with the basin: flat at the water level where it is wet, with a bank around.
+	 * {@code y} is the block's height, {@code aboveUnderside} positive above the island's underside.
+	 */
+	static DensityFunction shapeBasin(final DensityFunction shaped, final Layer water, final DensityFunction y, final DensityFunction aboveUnderside) {
+		DensityFunction wet = wet(water);
+		DensityFunction dry = wet.negate();
+		DensityFunction bank = DensityFunctions.min(DensityFunctions.add(wet, DensityFunctions.constant(BANK * STEEP)), dry);
+		DensityFunction belowWater = below(y, water.level());
+		DensityFunction belowBankTop = below(y, water.level() + 1.0F);
+		DensityFunction cut = DensityFunctions.min(shaped, DensityFunctions.max(dry, belowWater));
+		DensityFunction filled = DensityFunctions.max(cut, DensityFunctions.min(wet, DensityFunctions.min(belowWater, aboveUnderside)));
+		return DensityFunctions.max(filled, DensityFunctions.min(bank, DensityFunctions.min(belowBankTop, aboveUnderside)));
+	}
+
+	/** A rule that places {@code block} where {@code density} is 1 or more, and leaves blocks where it is 0 or less to the next rule. */
+	private static MaterialRule where(final DensityFunction density, final BlockState block) {
+		DensityFunction none = DensityFunctions.constant(0.0F);
+		return new OreVeinRule(block, block, block, 0.0F, density, none, none);
+	}
+
+	/** Water, then the lake bed, then {@code rest}. */
+	static MaterialRule materialRule(final List<Layer> layers, final MaterialRule rest, final NamedFunctions names) {
+		DensityFunction y = DensityFunctions.yClampedGradient(-2048, 2048, -2048.0F, 2048.0F);
+		DensityFunction water = null;
+		DensityFunction bed = null;
+		for (Layer layer : layers) {
+			// Blocks below the water level: 0.5 for the top one, depth - 0.5 for the deepest water.
+			DensityFunction down = DensityFunctions.add(DensityFunctions.mul(y, DensityFunctions.constant(-1.0F)), DensityFunctions.constant(layer.level() - 0.5F));
+			DensityFunction wet = wet(layer);
+			DensityFunction underWater = DensityFunctions.sub(layer.depth(), down);
+			DensityFunction layerWater = DensityFunctions.min(wet, DensityFunctions.mul(DensityFunctions.min(down, underWater), DensityFunctions.constant(STEEP)));
+			DensityFunction layerBed = DensityFunctions.min(wet, DensityFunctions.mul(DensityFunctions.min(
+				DensityFunctions.mul(underWater, DensityFunctions.constant(-1.0F)), DensityFunctions.add(underWater, DensityFunctions.constant(1.0F))),
+				DensityFunctions.constant(STEEP)));
+			water = water == null ? layerWater : DensityFunctions.max(water, layerWater);
+			bed = bed == null ? layerBed : DensityFunctions.max(bed, layerBed);
 		}
-	}
-
-	private static boolean opensToAir(final net.minecraft.world.level.chunk.ChunkAccess chunk, final net.minecraft.core.BlockPos pos, final int dx, final int dz) {
-		return chunk.getBlockState(pos.below()).isAir()
-			|| dx > 0 && chunk.getBlockState(pos.west()).isAir()
-			|| dx < 15 && chunk.getBlockState(pos.east()).isAir()
-			|| dz > 0 && chunk.getBlockState(pos.north()).isAir()
-			|| dz < 15 && chunk.getBlockState(pos.south()).isAir();
-	}
-
-	IslandWater(final List<Layer> layers) {
-		this.layers = layers;
-	}
-
-	static void register(final NoiseGeneratorSettings settings, final IslandWater water) {
-		BY_SETTINGS.put(settings, water);
-	}
-
-	/** The water of settings made by TerrainTransformer, or null if they have none. */
-	public static @Nullable IslandWater of(final NoiseGeneratorSettings settings) {
-		return BY_SETTINGS.get(settings);
-	}
-
-	/** A fluid picker for one noise chunk or column; it caches per column and is not thread-safe. */
-	public Aquifer.FluidPicker picker(final RandomState randomState) {
-		int count = this.layers.size();
-		Aquifer.FluidStatus[] statuses = new Aquifer.FluidStatus[count];
-		for (int i = 0; i < count; i++) {
-			statuses[i] = new Aquifer.FluidStatus(this.layers.get(i).level, Blocks.WATER.defaultBlockState());
-		}
-		return new Aquifer.FluidPicker() {
-			// One entry per column of a chunk: noise filling visits the columns of a chunk in turn.
-			private final int[] keysX = filled(256, Integer.MIN_VALUE);
-			private final int[] keysZ = new int[256];
-			/** Per column and layer: lowest Y water may fill, or MAX_VALUE for none. */
-			private final int[] bottoms = new int[256 * count];
-
-			@Override
-			public Aquifer.FluidStatus computeFluid(final int x, final int y, final int z) {
-				int slot = (x & 15) << 4 | (z & 15);
-				if (this.keysX[slot] != x || this.keysZ[slot] != z) {
-					this.keysX[slot] = x;
-					this.keysZ[slot] = z;
-					for (int i = 0; i < count; i++) {
-						this.bottoms[slot * count + i] = IslandWater.this.layers.get(i).bottom(randomState, x, z);
-					}
-				}
-				for (int i = 0; i < count; i++) {
-					if (y >= this.bottoms[slot * count + i] && y < statuses[i].fluidLevel()) {
-						return statuses[i];
-					}
-				}
-				return NONE;
-			}
-		};
+		return new SequenceRule(List.of(
+			where(names.name("islands/water_blocks", water), Blocks.WATER.defaultBlockState()),
+			where(names.name("islands/lake_bed_blocks", bed), Blocks.SAND.defaultBlockState()),
+			rest));
 	}
 }

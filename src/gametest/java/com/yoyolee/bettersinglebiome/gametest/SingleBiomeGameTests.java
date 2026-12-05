@@ -683,7 +683,7 @@ public class SingleBiomeGameTests {
 		double previousLand = -1;
 		for (float coverage : new float[]{0.25F, 0.6F}) {
 			SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
-			builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(coverage, 1.0F, 100, 48).withLayers(1, 64));
+			builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE)).with(coverage, 1.0F, 100, 48).withLayers(1, 64));
 			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
 			RandomState randomState = randomState(helper, generator);
 			int land = 0, columns = 0;
@@ -753,7 +753,7 @@ public class SingleBiomeGameTests {
 		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
 			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
-		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(0.5F, 1.0F, 420, 48).withLayers(1, 64));
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE)).with(0.5F, 1.0F, 420, 48).withLayers(1, 64));
 		NoiseBasedChunkGenerator high = (NoiseBasedChunkGenerator) SingleBiomeGenerator.fitTo(SingleBiomeGenerator.create(builder.build()), Holder.direct(tallType));
 		RandomState highState = randomState(helper, high);
 		int top = Integer.MIN_VALUE;
@@ -771,7 +771,7 @@ public class SingleBiomeGameTests {
 		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
 			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
-		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(0.6F, 1.0F, 72, 40).withLayers(2, 80));
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE)).with(0.6F, 1.0F, 72, 40).withLayers(2, 80));
 		SingleBiomeConfig config = builder.build();
 		com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain terrain = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(
 			registries(helper), config, biome(helper, Biomes.FOREST), 12345L);
@@ -870,7 +870,7 @@ public class SingleBiomeGameTests {
 			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.terrain = SingleBiomeConfig.TerrainMode.VANILLA;
-		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise).with(0.6F, 2.0F, 100, 48).withLayers(1, 72));
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE)).with(0.6F, 2.0F, 100, 48).withLayers(1, 72));
 		SingleBiomeConfig config = builder.build();
 		com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain terrain = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(
 			registries(helper), config, biome(helper, Biomes.PLAINS), 4242L);
@@ -906,9 +906,60 @@ public class SingleBiomeGameTests {
 			}
 		}
 		System.out.println("BSB island water " + water + " into void " + leaks + " into caves " + caves + " " + examples);
+		int landColumns = 0, wetColumns = 0;
+		for (int x = -320; x < 320; x += 4) {
+			for (int z = -320; z < 320; z += 4) {
+				int top = terrain.surfaceY(x, z);
+				if (top > 40) {
+					landColumns++;
+					// surfaceY is the top solid block: water lies on it.
+					if (!terrain.get(x, top + 1, z).getFluidState().isEmpty()) {
+						wetColumns++;
+					}
+				}
+			}
+		}
+		System.out.println("BSB island water columns " + wetColumns + " of " + landColumns);
+		check(helper, wetColumns > landColumns * 0.05 && wetColumns < landColumns * 0.4,
+			"Water should cover some, not most, of the islands: " + wetColumns + " of " + landColumns + " columns");
 		check(helper, water > 2000, "too little water on the islands: " + water);
 		check(helper, wrongLevel == 0, wrongLevel + " water blocks above the water level");
 		check(helper, leaks == 0, leaks + " water faces open to the void (of " + water + "): " + examples);
+		// The basin encloses the water on every side, so it cannot flow into caves either.
+		check(helper, caves == 0, caves + " water faces open to caves (of " + water + ")");
+		helper.succeed();
+	}
+
+	/** The edge parameters reshape the islands: a flat underside hangs deeper than a pointed one on average. */
+	@GameTest(maxTicks = 2400)
+	public void islandEdgesShapeTheUnderside(final GameTestHelper helper) {
+		double[] averageBottom = new double[2];
+		float[] widths = {0.2F, 1.4F};
+		for (int i = 0; i < 2; i++) {
+			SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
+			var islands = com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE))
+				.with(0.5F, 1.0F, 100, 48).withLayers(1, 64).withWater(false);
+			builder.islands = Optional.of(islands.withEdges(islands.edges().withUndersideWidth(widths[i])));
+			var terrain = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(registries(helper), builder.build(), biome(helper, Biomes.PLAINS), SEED);
+			int columns = 0;
+			for (int x = -160; x <= 160; x += 4) {
+				int bottom = Integer.MAX_VALUE;
+				for (int y = 0; y < 100; y++) {
+					if (!terrain.get(x, y, 0).isAir()) {
+						bottom = y;
+						break;
+					}
+				}
+				if (bottom != Integer.MAX_VALUE) {
+					averageBottom[i] += bottom;
+					columns++;
+				}
+			}
+			helper.assertTrue(columns > 10, "The spawn island should be there");
+			averageBottom[i] /= columns;
+		}
+		helper.assertTrue(averageBottom[0] < averageBottom[1] - 2,
+			"A flat underside should hang deeper: " + averageBottom[0] + " vs " + averageBottom[1]);
 		helper.succeed();
 	}
 
@@ -916,7 +967,7 @@ public class SingleBiomeGameTests {
 	public void floatingIslandLayers(final GameTestHelper helper) {
 		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
 			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
-		com.yoyolee.bettersinglebiome.world.IslandSettings islands = com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(noise);
+		com.yoyolee.bettersinglebiome.world.IslandSettings islands = com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE));
 		check(helper, islands.layers() == 3, "New worlds should get three layers");
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
 		builder.islands = Optional.of(islands);
@@ -1299,6 +1350,60 @@ public class SingleBiomeGameTests {
 		List<Identifier> expectedRest = new java.util.ArrayList<>(plainsVegetal);
 		expectedRest.remove(removed);
 		check(helper, rest.equals(expectedRest), "Base features changed order: " + rest + " vs " + expectedRest);
+		helper.succeed();
+	}
+
+	/**
+	 * The terrain read back from the data pack JSON matches the terrain built in memory, and the JSON
+	 * stays small: shared functions are written once, by name.
+	 */
+	@GameTest(maxTicks = 2400)
+	public void densityPackRoundTrip(final GameTestHelper helper) {
+		RegistryAccess access = registries(helper);
+		SingleBiomeConfig config = config(helper, Biomes.PLAINS).build();
+		var names = new com.yoyolee.bettersinglebiome.pack.NamedFunctions(access, "bettersinglebiome", "test");
+		NoiseGeneratorSettings built = com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.transform(config.settings().value(), config, names);
+		var encoded = com.yoyolee.bettersinglebiome.pack.DensityPack.encode(built, names);
+		int size = encoded.settings().toString().length() + encoded.functions().values().stream().mapToInt(f -> f.toString().length()).sum();
+		helper.assertTrue(size < 500_000, "The pack should stay small, it has " + size + " characters");
+		helper.assertTrue(encoded.functions().containsKey(Identifier.fromNamespaceAndPath("bettersinglebiome", "test/climate/continentalness")),
+			"The reshaped continentalness should be a named function: " + encoded.functions().keySet());
+		NoiseGeneratorSettings decoded = com.yoyolee.bettersinglebiome.pack.DensityPack.decode(encoded, access);
+		Holder<Biome> plains = access.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+		var fromMemory = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.ofSettings(access, built, plains, SEED);
+		var fromPack = com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.ofSettings(access, decoded, plains, SEED);
+		for (int x = -400; x <= 400; x += 160) {
+			for (int z = -400; z <= 400; z += 160) {
+				helper.assertTrue(fromMemory.surfaceY(x, z) == fromPack.surfaceY(x, z), "Surface differs at " + x + "," + z);
+			}
+		}
+		helper.succeed();
+	}
+
+	@GameTest(maxTicks = 2400)
+	public void vanillaProjectionMatchesJava(final GameTestHelper helper) {
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config(helper, Biomes.PLAINS).build());
+		RandomState randomState = randomState(helper, generator);
+		java.util.Random random = new java.util.Random(7);
+		int checked = 0;
+		for (ResourceKey<Biome> biome : List.of(Biomes.PLAINS, Biomes.DESERT, Biomes.JAGGED_PEAKS, Biomes.SWAMP, Biomes.BADLANDS)) {
+			com.yoyolee.bettersinglebiome.terrain.ClimateRegion region = com.yoyolee.bettersinglebiome.terrain.ClimateRegion.forBiome(biome).orElseThrow();
+			for (int i = 0; i < 60; i++) {
+				float c = random.nextFloat() * 2.4F - 1.2F;
+				float e = random.nextFloat() * 2.4F - 1.2F;
+				float w = random.nextFloat() * 2.4F - 1.2F;
+				for (com.yoyolee.bettersinglebiome.terrain.ClimateAxis axis : com.yoyolee.bettersinglebiome.terrain.ClimateAxis.values()) {
+					float expected = region.project(c, e, w, axis);
+					float actual = (float) randomState.sampleBlockValueUncached(com.yoyolee.bettersinglebiome.terrain.VanillaProjection.projector(region,
+						DensityFunctions.constant(c), DensityFunctions.constant(e), DensityFunctions.constant(w),
+						new com.yoyolee.bettersinglebiome.pack.NamedFunctions(null, "test", "projection"), "climate").project(axis), 0, 0, 0);
+					helper.assertTrue(Math.abs(expected - actual) < 1.0E-3F,
+						biome.identifier() + " " + axis + " at " + c + "," + e + "," + w + ": java " + expected + ", vanilla functions " + actual);
+					checked++;
+				}
+			}
+		}
+		helper.assertTrue(checked == 5 * 60 * 4, "Every case should be checked");
 		helper.succeed();
 	}
 

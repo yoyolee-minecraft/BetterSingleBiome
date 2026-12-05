@@ -53,7 +53,9 @@ public final class GenerationFilters {
 	 */
 	@SuppressWarnings("unchecked")
 	private static BiomeGenerationSettings filter(final BiomeGenerationSettings original, final SingleBiomeConfig config) {
-		HolderSet<WorldCarver> carvers = config.carvers() ? (HolderSet<WorldCarver>) original.getCarvers() : HolderSet.empty();
+		// Island lakes sit on rock that carvers would cut through, letting the water fall into the void.
+		boolean carvers = config.carvers() && config.islands().filter(com.yoyolee.bettersinglebiome.world.IslandSettings::water).isEmpty();
+		HolderSet<WorldCarver> carverSet = carvers ? (HolderSet<WorldCarver>) original.getCarvers() : HolderSet.empty();
 		java.util.Set<Identifier> addedIds = new java.util.HashSet<>();
 		config.addedFeatures().forEach(added -> added.id().ifPresent(addedIds::add));
 		List<HolderSet<PlacedFeature>> originalFeatures = original.features();
@@ -78,7 +80,7 @@ public final class GenerationFilters {
 			}
 			features.add(kept.size() == set.size() && set.stream().toList().equals(kept) ? set : HolderSet.direct(kept));
 		}
-		return new BiomeGenerationSettings(carvers, features);
+		return new BiomeGenerationSettings(carverSet, features);
 	}
 
 	/**

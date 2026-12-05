@@ -6,3 +6,4 @@ accessible method net/minecraft/world/level/levelgen/structure/placement/Abstrac
 accessible method net/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement frequency ()F
 accessible method net/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement salt ()I
 accessible method net/minecraft/world/level/levelgen/structure/placement/AbstractSpreadingStructurePlacement exclusionZone ()Ljava/util/Optional;
+accessible method net/minecraft/core/Holder$Reference bindValue (Ljava/lang/Object;)V

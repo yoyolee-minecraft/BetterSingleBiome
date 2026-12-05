@@ -3,7 +3,6 @@ package com.yoyolee.bettersinglebiome;
 import com.mojang.logging.LogUtils;
 import com.yoyolee.bettersinglebiome.custom.CustomBiomes;
 import com.yoyolee.bettersinglebiome.terrain.BlockReplacementRule;
-import com.yoyolee.bettersinglebiome.terrain.ClimateProjectionFunction;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeSource;
 import java.io.IOException;
@@ -31,7 +30,6 @@ public class BetterSingleBiome implements ModInitializer {
 	public void onInitialize() {
 		Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("single_biome"), SingleBiomeGenerator.CODEC);
 		Registry.register(BuiltInRegistries.BIOME_SOURCE, id("single_biome"), SingleBiomeSource.CODEC);
-		Registry.register(BuiltInRegistries.DENSITY_FUNCTION_TYPE, id("climate_projection"), ClimateProjectionFunction.CODEC);
 		Registry.register(BuiltInRegistries.MATERIAL_RULE_TYPE, id("block_replacement"), BlockReplacementRule.CODEC);
 		ServerLifecycleEvents.SERVER_STARTED.register(BetterSingleBiome::embedCustomBiomes);
 	}
