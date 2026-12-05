@@ -3,16 +3,9 @@
 	"package": "com.yoyolee.bettersinglebiome.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
-		"ChunkGeneratorAccessor",
-		"ChunkGeneratorMixin",
-		"ChunkGeneratorStructureStateMixin",
-		"DedicatedServerWorldDimensionDataMixin",
-		"EnvironmentAttributeSystemMixin",
 		"FolderRepositorySourceAccessor",
 		"NoiseBasedChunkGeneratorInvoker",
-		"NoiseBasedChunkGeneratorMixin",
-		"PackRepositoryMixin",
-		"WorldDimensionsMixin"
+		"PackRepositoryMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

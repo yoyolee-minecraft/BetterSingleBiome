@@ -404,39 +404,6 @@ public final class CustomBiomes {
 		Files.writeString(file, new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json));
 	}
 
-	/**
-	 * Copies the config pack into the world's data pack folder under the same name, so the world keeps the
-	 * biomes it was made with (pack id file/custom_biomes either way). Does nothing if the world has one.
-	 * Returns whether a copy was made.
-	 */
-	public static boolean embed(final Path worldDatapacks) throws IOException {
-		Path source = packDir();
-		Path target = worldDatapacks.resolve(PACK_NAME);
-		if (Files.exists(target) || !Files.isRegularFile(source.resolve("pack.mcmeta"))) {
-			return false;
-		}
-		Path temp = worldDatapacks.resolve(PACK_NAME + ".tmp");
-		deleteRecursively(temp);
-		try (Stream<Path> walk = Files.walk(source)) {
-			for (Path file : walk.toList()) {
-				Path to = temp.resolve(source.relativize(file).toString());
-				if (Files.isDirectory(file)) {
-					Files.createDirectories(to);
-				} else {
-					Files.copy(file, to);
-				}
-			}
-		}
-		// Packs written by older versions have no definition copies; take them from the config folder.
-		if (!Files.isDirectory(temp.resolve(PACK_DEFINITIONS))) {
-			Files.createDirectories(temp.resolve(PACK_DEFINITIONS));
-			for (CustomBiomeDefinition definition : list()) {
-				write(temp.resolve(PACK_DEFINITIONS).resolve(definition.id() + ".json"), CustomBiomeDefinition.CODEC.encodeStart(JsonOps.INSTANCE, definition).getOrThrow());
-			}
-		}
-		Files.move(temp, target);
-		return true;
-	}
 
 	private static void deleteRecursively(final Path path) throws IOException {
 		if (!Files.exists(path)) {

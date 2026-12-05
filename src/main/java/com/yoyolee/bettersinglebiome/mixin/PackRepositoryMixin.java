@@ -21,11 +21,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Adds config/bettersinglebiome/datapacks to every data pack repository (world creation, world loading,
- * dedicated servers), so custom biomes are available everywhere. The packs are added automatically.
- * <p>
- * A world that already has its own copy of the pack in its datapacks folder (see CustomBiomes.embed) keeps
- * using that copy: the config folder is left out, and generation reads the definitions stored in the copy.
+ * Adds config/bettersinglebiome/datapacks (the custom biome pack) to the data pack repository of world
+ * creation, so the editor can offer custom biomes. Worlds that exist already are left alone: the data pack
+ * generated for a world carries copies of the custom biomes it uses (see WorldPack).
  */
 @Mixin(PackRepository.class)
 public abstract class PackRepositoryMixin {
@@ -42,11 +40,8 @@ public abstract class PackRepositoryMixin {
 		for (RepositorySource source : this.sources) {
 			if (source instanceof FolderRepositorySource) {
 				Path folder = ((FolderRepositorySourceAccessor) source).bettersinglebiome$folder();
-				Path embedded = folder.resolve(CustomBiomes.PACK_NAME);
-				// Only a real world folder (it has level.dat); world creation uses a temporary folder.
-				if (folder.getParent() != null && Files.isRegularFile(folder.getParent().resolve("level.dat"))
-					&& Files.isRegularFile(embedded.resolve("pack.mcmeta"))) {
-					CustomBiomes.useWorldPack(embedded);
+				// A real world folder has level.dat; world creation uses a temporary folder.
+				if (folder.getParent() != null && Files.isRegularFile(folder.getParent().resolve("level.dat"))) {
 					return;
 				}
 			}

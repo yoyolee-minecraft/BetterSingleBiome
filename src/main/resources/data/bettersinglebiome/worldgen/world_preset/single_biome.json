@@ -3,10 +3,12 @@
     "minecraft:overworld": {
       "type": "minecraft:overworld",
       "generator": {
-        "type": "bettersinglebiome:single_biome",
-        "biome": "minecraft:plains",
-        "settings": "minecraft:overworld",
-        "cave_biomes": ["minecraft:lush_caves", "minecraft:dripstone_caves", "minecraft:deep_dark"]
+        "type": "minecraft:noise",
+        "biome_source": {
+          "type": "minecraft:fixed",
+          "biome": "minecraft:plains"
+        },
+        "settings": "minecraft:overworld"
       }
     },
     "minecraft:the_end": {

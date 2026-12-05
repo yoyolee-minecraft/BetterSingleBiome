@@ -3,6 +3,7 @@
 	"package": "com.yoyolee.bettersinglebiome.client.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
+		"CreateWorldScreenMixin",
 		"SpriteContentsAccessor",
 		"WorldCreationUiStateMixin"
 	],

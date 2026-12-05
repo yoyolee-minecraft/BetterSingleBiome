@@ -1,7 +1,7 @@
 package com.yoyolee.bettersinglebiome.client.screen;
 
 import com.yoyolee.bettersinglebiome.terrain.TerrainTransformer;
-import com.yoyolee.bettersinglebiome.world.BiomePicker;
+import com.yoyolee.bettersinglebiome.world.BiomeLayout;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
 import java.util.HashMap;
 import java.util.Map;
@@ -31,7 +31,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * Top-down preview of a configuration, computed in the background. Each cell runs the same noise
  * column as real generation (without surface rules or features), so height and water are accurate;
- * biomes come from {@link BiomePicker}. Clicking the map shows a vertical cross-section through the
+ * biomes come from the biome source the data pack gets ({@link BiomeLayout}). Clicking the map shows a vertical cross-section through the
  * clicked point instead (east to west), which also shows caves, overhangs and stacked floating islands.
  */
 public final class PreviewMap {
@@ -236,7 +236,7 @@ public final class PreviewMap {
 		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(config.biome()), Holder.direct(settings));
 		LevelHeightAccessor bounds = LevelHeightAccessor.create(settings.noiseSettings().minY(), settings.noiseSettings().height());
 		Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-		BiomePicker picker = new BiomePicker(config);
+		net.minecraft.world.level.biome.BiomeResolver picker = BiomeLayout.source(config, null).createResolver(sampler);
 		boolean islands = config.islands().isPresent();
 		int rows = bounds.getHeight() / SECTION_STEP;
 		int[] colors = new int[SECTION_COLUMNS * rows];
@@ -258,7 +258,7 @@ public final class PreviewMap {
 			}
 			int biomeColor = 0xFF7DB85A;
 			if (surface != Integer.MIN_VALUE) {
-				Holder<Biome> biome = picker.pick(sampler.sample(blockX >> 2, surface >> 2, centerZ >> 2));
+				Holder<Biome> biome = picker.getNoiseBiome(blockX >> 2, surface >> 2, centerZ >> 2);
 				biomeColor = biomeColors.computeIfAbsent(biome, b -> biomeColor(biome.unwrapKey().orElse(null)));
 			}
 			// With floating islands every solid run has its own top, so track the distance to the run's top.
@@ -300,12 +300,10 @@ public final class PreviewMap {
 	) {
 		NoiseGeneratorSettings settings = TerrainTransformer.transform(config.settings().value(), config);
 		RandomState randomState = RandomState.create(noises, seed, settings);
-		// A plain generator over the reshaped settings: the mixin leaves it alone (it has no Better Single
-		// Biome source), so the column is exactly what the noise produces.
 		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(new FixedBiomeSource(config.biome()), Holder.direct(settings));
 		LevelHeightAccessor bounds = LevelHeightAccessor.create(settings.noiseSettings().minY(), settings.noiseSettings().height());
 		Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-		BiomePicker picker = new BiomePicker(config);
+		net.minecraft.world.level.biome.BiomeResolver picker = BiomeLayout.source(config, null).createResolver(sampler);
 
 		float[] heights = new float[CELLS * CELLS];
 		/** Topmost fluid over the ground: 0 none, 1 water, 2 lava. */
@@ -328,7 +326,7 @@ public final class PreviewMap {
 					}
 					if (!state.getFluidState().isEmpty()) {
 						if (config.islands().isPresent()) {
-							// No seas with floating islands (the real generator replaces the fluid picker).
+							// No seas with floating islands.
 							continue;
 						}
 						if (fluidOnTop == 0) {
@@ -341,7 +339,7 @@ public final class PreviewMap {
 				}
 				heights[i * CELLS + j] = top;
 				fluids[i * CELLS + j] = fluidOnTop;
-				biomes[i * CELLS + j] = picker.pick(sampler.sample(blockX >> 2, top >> 2, blockZ >> 2));
+				biomes[i * CELLS + j] = picker.getNoiseBiome(blockX >> 2, top >> 2, blockZ >> 2);
 			}
 		}
 

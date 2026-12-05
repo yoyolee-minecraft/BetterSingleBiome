@@ -121,7 +121,7 @@ public final class IslandWater {
 	}
 
 	/** A rule that places {@code block} where {@code density} is 1 or more, and leaves blocks where it is 0 or less to the next rule. */
-	private static MaterialRule where(final DensityFunction density, final BlockState block) {
+	static MaterialRule where(final DensityFunction density, final BlockState block) {
 		DensityFunction none = DensityFunctions.constant(0.0F);
 		return new OreVeinRule(block, block, block, 0.0F, density, none, none);
 	}

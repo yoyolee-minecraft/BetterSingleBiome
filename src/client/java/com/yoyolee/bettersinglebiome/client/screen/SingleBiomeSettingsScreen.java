@@ -5,8 +5,6 @@ import com.yoyolee.bettersinglebiome.terrain.ClimateRegion;
 import com.yoyolee.bettersinglebiome.world.ContinentSettings;
 import com.yoyolee.bettersinglebiome.world.IslandSettings;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
-import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
-import com.yoyolee.bettersinglebiome.world.SingleBiomeSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -59,37 +57,18 @@ public class SingleBiomeSettingsScreen extends Screen {
 		super(Component.translatable("bettersinglebiome.title"));
 		this.parent = parent;
 		this.context = context;
-		SingleBiomeConfig current = SingleBiomeSource.configOf(context.selectedDimensions().overworld().getBiomeSource());
-		if (current == null) {
-			Registry<Biome> biomes = context.worldgenLoadContext().lookupOrThrow(Registries.BIOME);
-			Holder<Biome> plains = biomes.get(Biomes.PLAINS).map(holder -> (Holder<Biome>) holder)
-				.orElseGet(() -> biomes.listElements().findFirst().orElseThrow());
-			Holder<NoiseGeneratorSettings> overworld = context.worldgenLoadContext()
-				.lookupOrThrow(Registries.NOISE_SETTINGS)
-				.getOrThrow(NoiseGeneratorSettings.OVERWORLD);
-			current = SingleBiomeConfig.defaults(plains, overworld, biomes);
-		}
+		com.yoyolee.bettersinglebiome.pack.WorldPack.State state = com.yoyolee.bettersinglebiome.client.pack.WorldPackCreation.state(parent.getUiState());
+		SingleBiomeConfig current = state.overworld();
 		this.config = current.toBuilder();
 		this.fitWorldHeight();
 		this.preview = new PreviewMap(context.worldgenLoadContext().lookupOrThrow(Registries.NOISE));
-		this.dimensionBiomes(LevelStem.NETHER).ifPresent(this.netherBiomes::addAll);
-		this.dimensionBiomes(LevelStem.END).ifPresent(this.endBiomes::addAll);
+		this.netherBiomes.addAll(state.nether());
+		this.endBiomes.addAll(state.end());
 	}
 
-	/**
-	 * The terrain fills the overworld's height, which a data pack may change (see WorldDimensionsMixin);
-	 * the preview and the island sliders should match.
-	 */
+	/** The terrain fills the overworld's height, which a data pack may change; the preview and the island sliders should match. */
 	private void fitWorldHeight() {
-		LevelStem overworld = this.context.selectedDimensions().dimensions().get(LevelStem.OVERWORLD);
-		if (overworld != null && overworld.type().isBound() && this.config.settings.isBound()) {
-			this.config.worldHeight = com.yoyolee.bettersinglebiome.world.WorldHeight.of(overworld.type().value(), this.config.settings.value().noiseSettings());
-		}
-	}
-
-	private Optional<List<Holder<Biome>>> dimensionBiomes(final ResourceKey<LevelStem> dimension) {
-		LevelStem stem = this.context.selectedDimensions().dimensions().get(dimension);
-		return stem == null ? Optional.empty() : Optional.ofNullable(SingleBiomeSource.configOf(stem.generator().getBiomeSource())).map(SingleBiomeConfig::biomes);
+		this.config = com.yoyolee.bettersinglebiome.client.pack.WorldPackCreation.fitHeight(this.config.build(), this.context.worldgenLoadContext()).toBuilder();
 	}
 
 	@Override
@@ -165,16 +144,19 @@ public class SingleBiomeSettingsScreen extends Screen {
 		this.minecraft.gui.setScreen(this.parent);
 	}
 
+	/** Keeps the settings for when the world is created; the data pack is written then (see WorldPackCreation). */
 	private void applyAndClose() {
-		SingleBiomeConfig result = this.config.build();
-		List<Holder<Biome>> nether = List.copyOf(this.netherBiomes);
-		List<Holder<Biome>> end = List.copyOf(this.endBiomes);
-		this.parent.getUiState().updateDimensions((registryAccess, dimensions) -> {
-			WorldDimensions updated = dimensions.replaceOverworldGenerator(registryAccess, SingleBiomeGenerator.create(result));
-			updated = withDimension(registryAccess, updated, LevelStem.NETHER, nether, NoiseGeneratorSettings.NETHER);
-			return withDimension(registryAccess, updated, LevelStem.END, end, NoiseGeneratorSettings.END);
-		});
+		((com.yoyolee.bettersinglebiome.client.pack.DraftHolder) this.parent.getUiState()).bettersinglebiome$setDraft(this.stateJson());
 		this.onClose();
+	}
+
+	private com.yoyolee.bettersinglebiome.pack.WorldPack.State state() {
+		return new com.yoyolee.bettersinglebiome.pack.WorldPack.State(this.config.build(), this.netherBiomes, this.endBiomes);
+	}
+
+	private com.google.gson.JsonElement stateJson() {
+		return com.yoyolee.bettersinglebiome.pack.WorldPack.State.CODEC.encodeStart(
+			this.context.worldgenLoadContext().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE), this.state()).getOrThrow();
 	}
 
 	private void rebuildRows() {
@@ -349,37 +331,6 @@ public class SingleBiomeSettingsScreen extends Screen {
 		this.addShareRows(rows);
 		this.list.setRows(rows);
 		this.list.setScrollAmount(scroll);
-	}
-
-	/**
-	 * The nether or the end with the given biomes on that dimension's own terrain. With no biomes the
-	 * vanilla generator is put back (only if this mod had replaced it).
-	 */
-	private static WorldDimensions withDimension(
-		final HolderLookup.Provider registries, final WorldDimensions dimensions, final ResourceKey<LevelStem> key,
-		final List<Holder<Biome>> biomes, final ResourceKey<NoiseGeneratorSettings> settingsKey
-	) {
-		LevelStem stem = dimensions.dimensions().get(key);
-		if (stem == null) {
-			return dimensions;
-		}
-		ChunkGenerator generator;
-		if (!biomes.isEmpty()) {
-			Holder<NoiseGeneratorSettings> settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey);
-			generator = SingleBiomeGenerator.create(SingleBiomeConfig.forDimension(biomes, settings));
-		} else if (SingleBiomeSource.configOf(stem.generator().getBiomeSource()) != null) {
-			LevelStem vanilla = registries.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL).value()
-				.createWorldDimensions().dimensions().get(key);
-			if (vanilla == null) {
-				return dimensions;
-			}
-			generator = vanilla.generator();
-		} else {
-			return dimensions;
-		}
-		java.util.Map<ResourceKey<LevelStem>, LevelStem> map = new java.util.LinkedHashMap<>(dimensions.dimensions());
-		map.put(key, new LevelStem(stem.type(), generator));
-		return new WorldDimensions(map);
 	}
 
 	private void addDimensionRows(final List<RowList.Row> rows) {
@@ -651,19 +602,21 @@ public class SingleBiomeSettingsScreen extends Screen {
 	}
 
 	private String exportJson() {
-		com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops =
-			this.context.worldgenLoadContext().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
-		com.google.gson.JsonElement json = SingleBiomeConfig.CODEC.codec().encodeStart(ops, this.config.build()).getOrThrow();
-		return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(json);
+		return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(this.stateJson());
 	}
 
+	/** Settings as saved by {@link #exportJson}; older saves of the overworld settings alone work too. */
 	private void importJson(final String text) {
 		try {
 			com.google.gson.JsonElement json = com.google.gson.JsonParser.parseString(text);
 			com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops =
 				this.context.worldgenLoadContext().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
-			SingleBiomeConfig imported = SingleBiomeConfig.CODEC.codec().parse(ops, json).getOrThrow();
-			this.config = imported.toBuilder();
+			com.yoyolee.bettersinglebiome.pack.WorldPack.State imported = com.yoyolee.bettersinglebiome.pack.WorldPack.State.CODEC.parse(ops, json).getOrThrow();
+			this.config = imported.overworld().toBuilder();
+			this.netherBiomes.clear();
+			this.netherBiomes.addAll(imported.nether());
+			this.endBiomes.clear();
+			this.endBiomes.addAll(imported.end());
 			this.fitWorldHeight();
 			this.setStatus(Component.translatable("bettersinglebiome.share.imported").withStyle(ChatFormatting.GREEN));
 		} catch (RuntimeException e) {

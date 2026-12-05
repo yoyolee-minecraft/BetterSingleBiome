@@ -5,8 +5,8 @@ import com.yoyolee.bettersinglebiome.client.screen.FeatureListScreen;
 import com.yoyolee.bettersinglebiome.client.screen.SingleBiomeSettingsScreen;
 import com.yoyolee.bettersinglebiome.client.screen.StructureListScreen;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
-import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
-import com.yoyolee.bettersinglebiome.world.SingleBiomeSource;
+import com.yoyolee.bettersinglebiome.client.pack.DraftHolder;
+import com.yoyolee.bettersinglebiome.pack.WorldPack;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -129,8 +129,8 @@ public class SingleBiomeClientGameTest implements FabricClientGameTest {
 		context.waitForScreen(CreateWorldScreen.class);
 		context.runOnClient(minecraft -> {
 			CreateWorldScreen screen = createWorldScreen(minecraft);
-			if (SingleBiomeSource.configOf(screen.getUiState().getSettings().selectedDimensions().overworld().getBiomeSource()) == null) {
-				throw new AssertionError("Done did not keep a Better Single Biome generator");
+			if (((DraftHolder) screen.getUiState()).bettersinglebiome$draft() == null) {
+				throw new AssertionError("Done did not keep the Better Single Biome settings");
 			}
 		});
 		context.setScreen(TitleScreen::new);
@@ -139,22 +139,26 @@ public class SingleBiomeClientGameTest implements FabricClientGameTest {
 	private void testGeneratedWorld(final ClientGameTestContext context) {
 		try (TestSingleplayerContext singleplayer = context.worldBuilder().adjustSettings(uiState -> {
 			selectPreset(uiState);
-			uiState.updateDimensions((registries, dimensions) -> {
-				SingleBiomeConfig.Builder config = SingleBiomeConfig.defaults(
-					registries.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.DESERT),
-					registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD),
-					registries.lookupOrThrow(Registries.BIOME)
-				).toBuilder();
-				config.disabledStructures.add(Identifier.withDefaultNamespace("village_desert"));
-				return dimensions.replaceOverworldGenerator(registries, SingleBiomeGenerator.create(config.build()));
-			});
+			var registries = uiState.getSettings().worldgenLoadContext();
+			SingleBiomeConfig.Builder config = SingleBiomeConfig.defaults(
+				registries.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.DESERT),
+				registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD),
+				registries.lookupOrThrow(Registries.BIOME)
+			).toBuilder();
+			config.disabledStructures.add(Identifier.withDefaultNamespace("village_desert"));
+			WorldPack.State state = new WorldPack.State(config.build(), java.util.List.of(), java.util.List.of());
+			((DraftHolder) uiState).bettersinglebiome$setDraft(WorldPack.State.CODEC.encodeStart(
+				registries.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE), state).getOrThrow());
 		}).create()) {
 			context.waitTicks(100);
 			singleplayer.getServer().runOnServer(server -> {
 				ServerLevel level = server.overworld();
-				SingleBiomeConfig config = SingleBiomeSource.configOf(level.getChunkSource().getGenerator().getBiomeSource());
-				if (config == null) {
-					throw new AssertionError("The saved world lost the Better Single Biome generator");
+				if (!(level.getChunkSource().getGenerator() instanceof net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator generator)
+					|| !generator.generatorSettings().unwrapKey().map(key -> key.identifier().getNamespace().equals(WorldPack.NAMESPACE)).orElse(false)) {
+					throw new AssertionError("The world does not use the generated pack's noise settings: " + level.getChunkSource().getGenerator());
+				}
+				if (!server.getPackRepository().getSelectedIds().stream().anyMatch(id -> id.startsWith("file/bettersinglebiome-"))) {
+					throw new AssertionError("The generated pack is not enabled: " + server.getPackRepository().getSelectedIds());
 				}
 				BlockPos spawn = level.getRespawnData().pos();
 				if (!level.getBiome(spawn).is(Biomes.DESERT)) {

@@ -1,5 +1,7 @@
 # Third-party notices
 
+Better Single Biome copies this file into every data pack it generates, since a generated pack can contain the island noise and the density functions described below.
+
 ## Aetherial Islands
 
 The floating islands mode (`IslandSettings`, `TerrainTransformer#islandShape`) and the island noise (`data/bettersinglebiome/worldgen/noise/islands.json`) are based on ideas and noise parameters from the Aetherial Islands data pack by Klinbee: https://github.com/klinbee/Aetherial-Islands

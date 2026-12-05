@@ -66,9 +66,9 @@ public final class TerrainTransformer {
 	public static NoiseGeneratorSettings transform(final NoiseGeneratorSettings base, final SingleBiomeConfig config, final NamedFunctions names) {
 		Map<ResourceKey<DensityFunction>, DensityFunction> replacements = new HashMap<>();
 		ClimateScaler scaler = config.climateScale().isVanilla() ? null : new ClimateScaler(config.climateScale());
-		resolveRegion(config).ifPresent(region -> addTerrainReplacements(
+		DensityFunction[] projected = resolveRegion(config).map(region -> addTerrainReplacements(
 			base.noiseRouter(), region, resolveWeirdnessRegion(config).orElse(region), replacements, scaler, names
-		));
+		)).orElse(null);
 		if (!config.noiseCaves()) {
 			replacements.put(NoiseRouterData.NOODLE, DensityFunctions.constant(NO_CAVE));
 		}
@@ -111,7 +111,7 @@ public final class TerrainTransformer {
 				waterLayers.add(waterLayer);
 			}
 			DensityFunction density = islandShape(config, layer, masks, waterLayer,
-				voidOutside(config, coastDistance, layerRewriter.rewrite(router.finalDensity())));
+				voidOutside(config, coastDistance, layerRewriter.rewrite(router.finalDensity()), effectiveSeaLevel(base, config)));
 			if (layers > 1) {
 				density = names.name("layer_" + layer + "/final_density", density);
 			}
@@ -119,18 +119,9 @@ public final class TerrainTransformer {
 			// The lowest estimate, so surface rules still treat the lower layers' tops as surface.
 			surfaceLevel = surfaceLevel == null ? surface : DensityFunctions.min(surfaceLevel, surface);
 		}
-		// The climate fields stay raw: SingleBiomeSource projects them itself for surface biomes and
-		// needs the untouched values to place cave biomes exactly where vanilla would.
-		java.util.function.UnaryOperator<DensityFunction> climate = scaler == null ? f -> f : scaler::rewrite;
+		BiomeClimate climate = biomeClimate(config, router, scaler, projected, rewriter.rewrite(router.depth()), masks, coastDistance, names);
 		NoiseRouter newRouter = new NoiseRouter(
-			climate.apply(router.temperature()),
-			climate.apply(router.vegetation()),
-			climate.apply(router.continents()),
-			climate.apply(router.erosion()),
-			rewriter.rewrite(router.depth()),
-			climate.apply(router.ridges()),
-			surfaceLevel,
-			finalDensity
+			climate.temperature, climate.vegetation, climate.continents, climate.erosion, climate.depth, climate.ridges, surfaceLevel, finalDensity
 		);
 
 		// Aquifers pick their own water and lava levels in open air, which would fill the void under
@@ -170,9 +161,12 @@ public final class TerrainTransformer {
 			: base.defaultBlock();
 		Holder<MaterialRule> materialRule = blocks.isEmpty()
 			? base.materialRule()
-			: Holder.direct(new BlockReplacementRule(new MaterialRule.HolderHolder(base.materialRule()), blocks));
+			: Holder.direct(BlockReplacements.apply(new MaterialRule.HolderHolder(base.materialRule()), blocks));
 		if (!waterLayers.isEmpty()) {
 			materialRule = Holder.direct(IslandWater.materialRule(waterLayers, new MaterialRule.HolderHolder(materialRule), names));
+		}
+		if (voidContinent(config) && coastDistance != null) {
+			materialRule = Holder.direct(voidContinentRule(config, coastDistance, effectiveSeaLevel(base, config), new MaterialRule.HolderHolder(materialRule), names));
 		}
 		NoiseGeneratorSettings result = new NoiseGeneratorSettings(
 			config.worldHeight().map(com.yoyolee.bettersinglebiome.world.WorldHeight::noiseSettings).orElse(base.noiseSettings()),
@@ -181,7 +175,7 @@ public final class TerrainTransformer {
 			newRouter,
 			materialRule,
 			spawnTarget,
-			config.seaLevel().orElse(base.seaLevel()),
+			effectiveSeaLevel(base, config),
 			base.disableMobGeneration(),
 			aquifers,
 			base.useLegacyRandomSource(),
@@ -213,7 +207,8 @@ public final class TerrainTransformer {
 		return config.terrain() == SingleBiomeConfig.TerrainMode.BIOME ? ClimateRegion.forBiomes(config.terrainBiomes()) : resolveRegion(config);
 	}
 
-	private static void addTerrainReplacements(
+	/** Returns the projected continentalness, erosion and weirdness for the biome source, or null. */
+	private static DensityFunction @org.jspecify.annotations.Nullable [] addTerrainReplacements(
 		final NoiseRouter router, final ClimateRegion region, final ClimateRegion weirdnessRegion,
 		final Map<ResourceKey<DensityFunction>, DensityFunction> replacements, final @org.jspecify.annotations.Nullable ClimateScaler scaler,
 		final NamedFunctions names
@@ -223,7 +218,7 @@ public final class TerrainTransformer {
 		Optional<ResourceKey<DensityFunction>> ridgesKey = referencedKey(router.ridges());
 		if (continentsKey.isEmpty() || erosionKey.isEmpty() || ridgesKey.isEmpty()) {
 			LOGGER.warn("Noise settings do not use named continentalness/erosion/ridges functions, terrain shaping is skipped");
-			return;
+			return null;
 		}
 		DensityFunction c = scaler == null ? router.continents() : scaler.rewrite(router.continents());
 		DensityFunction e = scaler == null ? router.erosion() : scaler.rewrite(router.erosion());
@@ -238,6 +233,59 @@ public final class TerrainTransformer {
 		// Peaks and valleys get their own projection (see ClimateRegion#project): continuous, and never
 		// inside the valley band that "rivers and coasts" removes.
 		replacements.put(NoiseRouterData.RIDGES_FOLDED, names.name("climate/ridges_folded", DensityFunctions.cache(projector.project(ClimateAxis.RIDGES_FOLDED))));
+		DensityFunction biomeWeirdness = weirdnessProjector == projector
+			? replacements.get(ridgesKey.get())
+			: names.name("climate/biome_weirdness", DensityFunctions.cache(projector.project(ClimateAxis.WEIRDNESS)));
+		return new DensityFunction[] {replacements.get(continentsKey.get()), replacements.get(erosionKey.get()), biomeWeirdness};
+	}
+
+	private record BiomeClimate(
+		DensityFunction temperature, DensityFunction vegetation, DensityFunction continents, DensityFunction erosion, DensityFunction depth,
+		DensityFunction ridges
+	) {
+	}
+
+	/** The router's climate fields, written for the vanilla biome source (see BiomeLayout). */
+	private static BiomeClimate biomeClimate(
+		final SingleBiomeConfig config, final NoiseRouter router, final @org.jspecify.annotations.Nullable ClimateScaler scaler,
+		final DensityFunction @org.jspecify.annotations.Nullable [] projected, final DensityFunction depth, final List<DensityFunction> masks,
+		final @org.jspecify.annotations.Nullable DensityFunction coastDistance, final NamedFunctions names
+	) {
+		java.util.function.UnaryOperator<DensityFunction> scale = scaler == null ? f -> f : scaler::rewrite;
+		DensityFunction t = scale.apply(router.temperature());
+		DensityFunction h = scale.apply(router.vegetation());
+		DensityFunction c = scale.apply(router.continents());
+		DensityFunction e = scale.apply(router.erosion());
+		DensityFunction w = scale.apply(router.ridges());
+		if (com.yoyolee.bettersinglebiome.world.BiomeLayout.isFixed(config)) {
+			return new BiomeClimate(t, h, c, e, depth, w);
+		}
+		DensityFunction codedDepth = depth;
+		if (com.yoyolee.bettersinglebiome.world.BiomeLayout.usesDepthCode(config)) {
+			DensityFunction voidness = null;
+			if (config.islands().isPresent()) {
+				DensityFunction any = masks.getFirst();
+				for (int i = 1; i < masks.size(); i++) {
+					any = DensityFunctions.max(any, masks.get(i));
+				}
+				voidness = DensityFunctions.sub(DensityFunctions.constant(com.yoyolee.bettersinglebiome.world.BiomeLayout.VOID_MASK), any);
+			}
+			if (coastDistance != null && config.continent().get().outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID) {
+				DensityFunction outside = DensityFunctions.add(coastDistance, DensityFunctions.constant(-config.continent().get().edge()));
+				voidness = voidness == null ? outside : DensityFunctions.max(voidness, outside);
+			}
+			codedDepth = names.name("biomes/depth_code", com.yoyolee.bettersinglebiome.world.BiomeLayout.depthCode(
+				config, new DensityFunction[] {t, h, c, e, depth, w}, voidness));
+		}
+		if (!com.yoyolee.bettersinglebiome.world.BiomeLayout.terrainShaped(config)) {
+			return new BiomeClimate(t, h, c, e, codedDepth, w);
+		}
+		com.yoyolee.bettersinglebiome.world.BiomeLayout.Stretch stretch = com.yoyolee.bettersinglebiome.world.BiomeLayout.stretch(config);
+		DensityFunction st = names.name("biomes/temperature", com.yoyolee.bettersinglebiome.world.BiomeLayout.stretch(t, stretch.minT(), stretch.maxT()));
+		DensityFunction sh = names.name("biomes/vegetation", com.yoyolee.bettersinglebiome.world.BiomeLayout.stretch(h, stretch.minH(), stretch.maxH()));
+		return projected == null
+			? new BiomeClimate(st, sh, c, e, codedDepth, w)
+			: new BiomeClimate(st, sh, projected[0], projected[1], codedDepth, projected[2]);
 	}
 
 	/**
@@ -302,14 +350,57 @@ public final class TerrainTransformer {
 		}
 	}
 
-	/** In void mode nothing solid exists beyond the continent's edge. */
-	private static DensityFunction voidOutside(final SingleBiomeConfig config, final DensityFunction coastDistance, final DensityFunction finalDensity) {
-		return config.continent()
-			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
-			.map(continent -> DensityFunctions.min(finalDensity, DensityFunctions.clampedMap(
-				coastDistance, continent.edge() - 8, continent.edge(), 64.0F, -64.0F
-			)))
-			.orElse(finalDensity);
+	/** The sea level the world gets: none at all (the bottom of the world) with floating islands. */
+	public static int effectiveSeaLevel(final NoiseGeneratorSettings base, final SingleBiomeConfig config) {
+		if (config.islands().isPresent()) {
+			return config.worldHeight().map(com.yoyolee.bettersinglebiome.world.WorldHeight::minY).orElse(base.noiseSettings().minY());
+		}
+		return config.seaLevel().orElse(base.seaLevel());
+	}
+
+	/** Below this many blocks inside a void continent's edge, everything below sea level is cleared again. */
+	private static final float VOID_CLEAR_INSET = 4.0F;
+
+	private static boolean voidContinent(final SingleBiomeConfig config) {
+		return config.continent().filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID).isPresent();
+	}
+
+	/** Positive (at least 32) for blocks below {@code seaLevel}, negative from it up. */
+	private static DensityFunction belowSeaLevel(final int seaLevel) {
+		DensityFunction y = DensityFunctions.yClampedGradient(-2048, 2048, -2048.0F, 2048.0F);
+		return DensityFunctions.add(DensityFunctions.mul(y, DensityFunctions.constant(-64.0F)), DensityFunctions.constant((seaLevel - 0.5F) * 64.0F));
+	}
+
+	/**
+	 * In void mode nothing solid exists beyond the continent's edge. Sea water would still fill all open
+	 * space below sea level there (the sea level is one for the whole world). So past the radius the space
+	 * below sea level is made solid, which keeps water out, and beyond the edge {@link #voidContinentRule}
+	 * turns that rock into air again.
+	 */
+	private static DensityFunction voidOutside(
+		final SingleBiomeConfig config, final @org.jspecify.annotations.Nullable DensityFunction coastDistance, final DensityFunction finalDensity, final int seaLevel
+	) {
+		if (!voidContinent(config) || coastDistance == null) {
+			return finalDensity;
+		}
+		com.yoyolee.bettersinglebiome.world.ContinentSettings continent = config.continent().get();
+		DensityFunction cut = DensityFunctions.min(finalDensity, DensityFunctions.clampedMap(coastDistance, continent.edge() - 8, continent.edge(), 64.0F, -64.0F));
+		// Clamped before scaling: otherwise the scale folds into the offset, a constant too large for a data pack.
+		DensityFunction pastRadius = DensityFunctions.mul(
+			DensityFunctions.add(coastDistance, DensityFunctions.constant(-continent.radius())).clamp(-64.0F, 64.0F), DensityFunctions.constant(1024.0F));
+		return DensityFunctions.max(cut, DensityFunctions.min(pastRadius, belowSeaLevel(seaLevel)));
+	}
+
+	/** Air where {@link #voidOutside} filled the void below sea level beyond the edge, then {@code rest}. */
+	private static MaterialRule voidContinentRule(
+		final SingleBiomeConfig config, final DensityFunction coastDistance, final int seaLevel, final MaterialRule rest, final NamedFunctions names
+	) {
+		com.yoyolee.bettersinglebiome.world.ContinentSettings continent = config.continent().get();
+		DensityFunction outside = DensityFunctions.mul(
+			DensityFunctions.add(coastDistance, DensityFunctions.constant(VOID_CLEAR_INSET - continent.edge())).clamp(-64.0F, 64.0F), DensityFunctions.constant(1024.0F));
+		DensityFunction clear = names.name("continent/void_blocks", DensityFunctions.min(outside, belowSeaLevel(seaLevel)));
+		return new net.minecraft.world.level.levelgen.material.rule.SequenceRule(List.of(
+			IslandWater.where(clear, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()), rest));
 	}
 
 	/**
@@ -320,8 +411,9 @@ public final class TerrainTransformer {
 	private static DensityFunction voidSurfaceLevel(final SingleBiomeConfig config, final DensityFunction coastDistance, final DensityFunction surfaceLevel) {
 		return config.continent()
 			.filter(continent -> continent.outside() == com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID)
+			// Mapped around 0, not the radius: the map's offset would otherwise be too large for a data pack.
 			.map(continent -> DensityFunctions.min(surfaceLevel, DensityFunctions.clampedMap(
-				coastDistance, continent.radius() - 1, continent.radius(), 4096.0F, -4096.0F
+				DensityFunctions.add(coastDistance, DensityFunctions.constant(-continent.radius())).clamp(-2.0F, 2.0F), -1.0F, 0.0F, 4096.0F, -4096.0F
 			)))
 			.orElse(surfaceLevel);
 	}

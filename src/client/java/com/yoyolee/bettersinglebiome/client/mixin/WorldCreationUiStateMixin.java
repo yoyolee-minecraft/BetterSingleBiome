@@ -14,9 +14,22 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Registers the "Customize" screen for the Better Single Biome world type. */
+/** Registers the "Customize" screen for the Better Single Biome world type, and keeps its settings until the world is created. */
 @Mixin(WorldCreationUiState.class)
-public abstract class WorldCreationUiStateMixin {
+public abstract class WorldCreationUiStateMixin implements com.yoyolee.bettersinglebiome.client.pack.DraftHolder {
+	@Unique
+	private com.google.gson.@org.jspecify.annotations.Nullable JsonElement bettersinglebiome$draft;
+
+	@Override
+	public com.google.gson.@org.jspecify.annotations.Nullable JsonElement bettersinglebiome$draft() {
+		return this.bettersinglebiome$draft;
+	}
+
+	@Override
+	public void bettersinglebiome$setDraft(final com.google.gson.@org.jspecify.annotations.Nullable JsonElement draft) {
+		this.bettersinglebiome$draft = draft;
+	}
+
 	@Unique
 	private static final PresetEditor BETTERSINGLEBIOME$EDITOR = SingleBiomeSettingsScreen::new;
 

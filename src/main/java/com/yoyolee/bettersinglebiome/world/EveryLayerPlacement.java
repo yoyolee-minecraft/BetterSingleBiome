@@ -31,6 +31,16 @@ public final class EveryLayerPlacement {
 		});
 	}
 
+	/** The feature {@code rewritten} was made from by {@link #rewrite}, or null. */
+	public @org.jspecify.annotations.Nullable Holder<PlacedFeature> originalOf(final Holder<PlacedFeature> rewritten) {
+		for (Map.Entry<Holder<PlacedFeature>, Holder<PlacedFeature>> entry : this.rewritten.entrySet()) {
+			if (entry.getValue() == rewritten && entry.getKey() != rewritten) {
+				return entry.getKey();
+			}
+		}
+		return null;
+	}
+
 	/** The modifiers with {@code in_square ... heightmap} replaced, or null if there is no such pair. */
 	public static @org.jspecify.annotations.Nullable List<PlacementModifier> rewrite(final List<PlacementModifier> placement) {
 		int square = -1;

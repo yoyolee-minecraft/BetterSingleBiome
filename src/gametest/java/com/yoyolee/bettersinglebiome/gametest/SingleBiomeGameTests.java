@@ -3,8 +3,7 @@ package com.yoyolee.bettersinglebiome.gametest;
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
-import com.yoyolee.bettersinglebiome.world.SingleBiomeGenerator;
-import com.yoyolee.bettersinglebiome.world.SingleBiomeSource;
+import com.yoyolee.bettersinglebiome.pack.WorldPack;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -37,7 +36,8 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 
 /**
- * Checks the generator inside a real server, where the mixins are applied. Run with
+ * Checks the generated data packs inside a real server. Terrain tests run the pack's settings as the
+ * compiler builds them; {@link #load} reads a written pack with vanilla's own loader. Run with
  * {@code ./gradlew runGametest}.
  */
 public class SingleBiomeGameTests {
@@ -61,6 +61,75 @@ public class SingleBiomeGameTests {
 		return registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.ContinentSettings.NOISE);
 	}
 
+	private static WorldPack.Compiled compile(final GameTestHelper helper, final SingleBiomeConfig config) {
+		return WorldPack.compile(new WorldPack.State(config, List.of(), List.of()), registries(helper), "test");
+	}
+
+	/** The overworld generator the world's data pack describes (biomes as the registry has them). */
+	private static NoiseBasedChunkGenerator generator(final GameTestHelper helper, final SingleBiomeConfig config) {
+		return compile(helper, config).generator();
+	}
+
+	/** Registries loaded from the vanilla data pack and the written world pack only, and the pack's dimensions. */
+	private record Loaded(net.minecraft.core.RegistryAccess.Frozen registries, java.util.Map<ResourceKey<net.minecraft.world.level.dimension.LevelStem>, net.minecraft.world.level.dimension.LevelStem> dimensions) {
+		NoiseBasedChunkGenerator overworld() {
+			return (NoiseBasedChunkGenerator) this.dimensions.get(net.minecraft.world.level.dimension.LevelStem.OVERWORLD).generator();
+		}
+
+		RandomState randomState(final NoiseBasedChunkGenerator generator) {
+			return RandomState.create(this.registries.lookupOrThrow(Registries.NOISE), SEED, generator.generatorSettings().value());
+		}
+
+		Holder<Biome> biome(final ResourceKey<Biome> key) {
+			return this.registries.lookupOrThrow(Registries.BIOME).getOrThrow(key);
+		}
+	}
+
+	private static Loaded load(final GameTestHelper helper, final WorldPack.State state) throws java.io.IOException {
+		WorldPack.Compiled compiled = WorldPack.compile(state, registries(helper), "test");
+		java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("bsb_pack");
+		try {
+			compiled.write(dir.resolve("pack"));
+			List<net.minecraft.server.packs.PackResources> packs = new java.util.ArrayList<>(helper.getLevel().getServer().getPackRepository().getPack("vanilla").open().toList());
+			net.minecraft.server.packs.PackResources ours = new net.minecraft.server.packs.PathPackResources(new net.minecraft.server.packs.PackLocationInfo(
+				"test", net.minecraft.network.chat.Component.literal("test"), net.minecraft.server.packs.repository.PackSource.DEFAULT, Optional.empty()), dir.resolve("pack"));
+			try (net.minecraft.server.packs.resources.CloseableResourceManager resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
+				net.minecraft.server.packs.PackType.SERVER_DATA, java.util.stream.Stream.concat(packs.stream(), java.util.stream.Stream.of(ours)).toList())) {
+				net.minecraft.core.LayeredRegistryAccess<net.minecraft.server.RegistryLayer> layers = net.minecraft.server.RegistryLayer.createRegistryAccess();
+				List<net.minecraft.core.Registry.PendingTags<?>> staticTags = net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(
+					resources, layers.getLayer(net.minecraft.server.RegistryLayer.STATIC));
+				List<net.minecraft.core.HolderLookup.RegistryLookup<?>> context = net.minecraft.tags.TagLoader.buildUpdatedLookups(
+					layers.getAccessForLoading(net.minecraft.server.RegistryLayer.WORLD), staticTags);
+				net.minecraft.core.RegistryAccess.Frozen world = net.minecraft.resources.RegistryDataLoader.load(
+					resources, context, net.minecraft.resources.RegistryDataLoader.WORLD_REGISTRIES, Runnable::run).join();
+				net.minecraft.core.HolderLookup.Provider all = net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.concat(context.stream(), world.listRegistries()));
+				return new Loaded(world, WorldPack.dimensions(compiled.dimensions(), all));
+			}
+		} finally {
+			try (var walk = java.nio.file.Files.walk(dir)) {
+				for (java.nio.file.Path file : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+					java.nio.file.Files.delete(file);
+				}
+			}
+		}
+	}
+
+	private static Loaded load(final GameTestHelper helper, final SingleBiomeConfig config) throws java.io.IOException {
+		return load(helper, new WorldPack.State(config, List.of(), List.of()));
+	}
+
+	/** Blocks of a column: from generated chunks when {@code terrain} is given (material rules included), else the base column. */
+	private static java.util.function.IntFunction<BlockState> blockColumn(
+		final NoiseBasedChunkGenerator generator, final RandomState randomState,
+		final com.yoyolee.bettersinglebiome.custom.preview.@org.jspecify.annotations.Nullable PreviewTerrain terrain, final int x, final int z
+	) {
+		if (terrain != null) {
+			return y -> terrain.get(x, y, z);
+		}
+		NoiseColumn column = generator.getBaseColumn(x, z, HEIGHT, randomState);
+		return column::getBlock;
+	}
+
 	private static RandomState randomState(final GameTestHelper helper, final NoiseBasedChunkGenerator generator) {
 		return RandomState.create(registries(helper).lookupOrThrow(Registries.NOISE), SEED, generator.generatorSettings().value());
 	}
@@ -73,7 +142,7 @@ public class SingleBiomeGameTests {
 
 	/** Columns on a coarse grid: [average ground height, fraction of columns covered by fluid]. */
 	private static double[] sampleSurface(final GameTestHelper helper, final SingleBiomeConfig config) {
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		NoiseBasedChunkGenerator generator = generator(helper, config);
 		RandomState randomState = randomState(helper, generator);
 		int columns = 0;
 		int wet = 0;
@@ -92,8 +161,9 @@ public class SingleBiomeGameTests {
 		return new double[]{(double) heightSum / columns, (double) wet / columns};
 	}
 
-	@GameTest
-	public void codecRoundTrip(final GameTestHelper helper) {
+	/** The pack loads with vanilla's loader alone (no data of the mod) and gives a world of vanilla generators. */
+	@GameTest(maxTicks = 2400)
+	public void packLoadsWithoutTheMod(final GameTestHelper helper) throws java.io.IOException {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.DESERT);
 		builder.riversAndCoasts = true;
 		builder.fluid = SingleBiomeConfig.FluidMode.NONE;
@@ -104,25 +174,37 @@ public class SingleBiomeGameTests {
 		builder.forcedStructures.add(Identifier.withDefaultNamespace("village_plains"));
 		builder.blockReplacements.put(Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK);
 		builder.spawnBiomes.add(biome(helper, Biomes.PLAINS));
+		builder.biomes.add(biome(helper, Biomes.SAVANNA));
+		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE)));
 		SingleBiomeConfig config = builder.build();
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		WorldPack.State state = new WorldPack.State(config, List.of(biome(helper, Biomes.CRIMSON_FOREST)), List.of());
 
-		RegistryOps<JsonElement> ops = registries(helper).createSerializationContext(JsonOps.INSTANCE);
+		WorldPack.Compiled compiled = WorldPack.compile(state, registries(helper), "test");
+		// The work state file is the mod's own; nothing the game reads may refer to the mod's types.
+		String all = compiled.files().entrySet().stream().filter(entry -> !entry.getKey().equals(WorldPack.STATE_FILE))
+			.map(entry -> entry.getValue().toString()).collect(Collectors.joining("\n"));
+		check(helper, !all.contains("bettersinglebiome:single_biome") && !all.contains("block_replacement"), "The pack uses types of the mod");
+		check(helper, compiled.files().containsKey("data/bettersinglebiome/worldgen/noise/islands.json"), "The island noise was not copied into the pack");
+		check(helper, compiled.files().containsKey(WorldPack.STATE_FILE), "The work state is missing");
+
+		Loaded loaded = load(helper, state);
+		NoiseBasedChunkGenerator generator = loaded.overworld();
+		RegistryOps<JsonElement> ops = loaded.registries().createSerializationContext(JsonOps.INSTANCE);
 		JsonElement json = ChunkGenerator.CODEC.encodeStart(ops, generator).getOrThrow();
-		check(helper, "bettersinglebiome:single_biome".equals(json.getAsJsonObject().get("type").getAsString()), "Wrong generator type in " + json);
-		check(helper, !json.toString().contains("noise_router"), "Generated noise settings leaked into the saved data: " + json);
-
-		ChunkGenerator decoded = ChunkGenerator.CODEC.parse(ops, json).getOrThrow();
-		SingleBiomeConfig decodedConfig = SingleBiomeSource.configOf(decoded.getBiomeSource());
-		check(helper, config.equals(decodedConfig), "Config changed after round trip: " + config + " vs " + decodedConfig);
-
+		check(helper, "minecraft:noise".equals(json.getAsJsonObject().get("type").getAsString()), "Not a vanilla generator: " + json);
+		check(helper, json.getAsJsonObject().get("settings").getAsString().equals("bettersinglebiome:test/overworld"), "Settings not referenced by id: " + json);
+		check(helper, generator.getBiomeSource() instanceof net.minecraft.world.level.biome.MultiNoiseBiomeSource, "Several biomes need a multi noise source");
 		NoiseGeneratorSettings settings = generator.generatorSettings().value();
-		check(helper, settings.seaLevel() == 40, "Sea level not applied");
-		check(helper, generator.getSeaLevel() == 40, "getSeaLevel() ignores the configured sea level: " + generator.getSeaLevel());
 		check(helper, settings.defaultFluid().isAir(), "Fluid not applied");
-		NoiseGeneratorSettings base = registries(helper).lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
-		check(helper, settings.noiseRouter().finalDensity() != base.noiseRouter().finalDensity(), "Terrain was not reshaped");
-		check(helper, settings.noiseRouter().continents() == base.noiseRouter().continents(), "Climate fields must stay raw for biome placement");
+		check(helper, settings.seaLevel() <= -64, "Floating islands should have no sea, got sea level " + settings.seaLevel());
+		check(helper, loaded.registries().lookupOrThrow(Registries.WORLD_PRESET).get(ResourceKey.create(Registries.WORLD_PRESET, Identifier.fromNamespaceAndPath("bettersinglebiome", "test"))).isPresent(),
+			"The world preset is missing");
+		check(helper, loaded.dimensions().get(net.minecraft.world.level.dimension.LevelStem.NETHER).generator().getBiomeSource() instanceof net.minecraft.world.level.biome.FixedBiomeSource,
+			"One nether biome should be a fixed biome source");
+
+		// The work state reads back to the same settings.
+		WorldPack.State back = WorldPack.State.CODEC.parse(registries(helper).createSerializationContext(JsonOps.INSTANCE), compiled.files().get(WorldPack.STATE_FILE)).getOrThrow();
+		check(helper, back.overworld().equals(config) && back.nether().size() == 1, "Work state changed after round trip");
 		helper.succeed();
 	}
 
@@ -155,7 +237,7 @@ public class SingleBiomeGameTests {
 	public void fluidNoneRemovesWater(final GameTestHelper helper) {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.WARM_OCEAN);
 		builder.fluid = SingleBiomeConfig.FluidMode.NONE;
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 		RandomState randomState = randomState(helper, generator);
 		for (int x = -512; x < 512; x += 128) {
 			for (int z = -512; z < 512; z += 128) {
@@ -180,7 +262,7 @@ public class SingleBiomeGameTests {
 	private static int countCaveAir(final GameTestHelper helper, final boolean noiseCaves) {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.noiseCaves = noiseCaves;
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 		RandomState randomState = randomState(helper, generator);
 		int air = 0;
 		for (int x = -256; x < 256; x += 32) {
@@ -197,17 +279,17 @@ public class SingleBiomeGameTests {
 		return air;
 	}
 
-	@GameTest
+	@GameTest(maxTicks = 2400)
 	@SuppressWarnings("deprecation")
-	public void featuresAndCarversAreFiltered(final GameTestHelper helper) {
+	public void featuresAndCarversAreFiltered(final GameTestHelper helper) throws java.io.IOException {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.disabledSteps.add(GenerationStep.Decoration.VEGETAL_DECORATION);
 		builder.disabledFeatures.add(Identifier.withDefaultNamespace("ore_coal_upper"));
 		builder.carvers = false;
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
-		generator.validate();
+		Loaded loaded = load(helper, builder.build());
+		loaded.overworld().validate();
 
-		BiomeGenerationSettings settings = generator.getBiomeGenerationSettings(builder.biome());
+		BiomeGenerationSettings settings = loaded.biome(Biomes.PLAINS).value().getGenerationSettings();
 		List<HolderSet<PlacedFeature>> features = settings.features();
 		check(helper, features.get(GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()).size() == 0, "Vegetation was not removed");
 		Set<String> ores = features.get(GenerationStep.Decoration.UNDERGROUND_ORES.ordinal()).stream()
@@ -219,39 +301,28 @@ public class SingleBiomeGameTests {
 	}
 
 	/** The server.properties path: level-type=bettersinglebiome:single_biome plus generator-settings JSON. */
+	/** Settings saved before 0.12 (the overworld alone) still open in the editor. */
 	@GameTest
-	public void serverPropertiesGeneratorSettings(final GameTestHelper helper) throws ReflectiveOperationException {
-		Class<?> dataClass = Class.forName("net.minecraft.server.dedicated.DedicatedServerProperties$WorldDimensionData");
-		java.lang.reflect.Constructor<?> constructor = dataClass.getDeclaredConstructor(com.google.gson.JsonObject.class, String.class);
-		constructor.setAccessible(true);
-		com.google.gson.JsonObject settings = com.google.gson.JsonParser.parseString("{\"biome\":\"minecraft:desert\",\"fluid\":\"none\"}").getAsJsonObject();
-		Object data = constructor.newInstance(settings, "bettersinglebiome:single_biome");
-		java.lang.reflect.Method create = dataClass.getDeclaredMethod("create", net.minecraft.core.HolderLookup.Provider.class);
-		create.setAccessible(true);
-		net.minecraft.world.level.levelgen.WorldDimensions dimensions =
-			(net.minecraft.world.level.levelgen.WorldDimensions) create.invoke(data, registries(helper));
-		SingleBiomeConfig config = SingleBiomeSource.configOf(dimensions.overworld().getBiomeSource());
-		check(helper, config != null, "Overworld is not a Better Single Biome generator");
-		check(helper, config.biome().is(Biomes.DESERT), "Biome from generator-settings was ignored");
-		check(helper, config.fluid() == SingleBiomeConfig.FluidMode.NONE, "Fluid from generator-settings was ignored");
-
-		Object plain = constructor.newInstance(new com.google.gson.JsonObject(), "bettersinglebiome:single_biome");
-		SingleBiomeConfig defaults = SingleBiomeSource.configOf(
-			((net.minecraft.world.level.levelgen.WorldDimensions) create.invoke(plain, registries(helper))).overworld().getBiomeSource()
+	public void oldSavedSettingsStillImport(final GameTestHelper helper) {
+		RegistryOps<JsonElement> ops = registries(helper).createSerializationContext(JsonOps.INSTANCE);
+		JsonElement old = com.google.gson.JsonParser.parseString(
+			"{\"biome\":\"minecraft:desert\",\"settings\":\"minecraft:overworld\",\"fluid\":\"none\"}"
 		);
-		check(helper, defaults != null && defaults.biome().is(Biomes.PLAINS), "Preset without generator-settings should default to plains");
+		WorldPack.State state = WorldPack.State.CODEC.parse(ops, old).getOrThrow();
+		check(helper, state.overworld().biome().is(Biomes.DESERT) && state.overworld().fluid() == SingleBiomeConfig.FluidMode.NONE, "Old settings not read");
+		check(helper, state.nether().isEmpty() && state.end().isEmpty(), "Old settings had vanilla nether and end");
 		helper.succeed();
 	}
 
-	@GameTest
-	public void structuresAreFiltered(final GameTestHelper helper) {
+	@GameTest(maxTicks = 2400)
+	public void structuresAreFiltered(final GameTestHelper helper) throws java.io.IOException {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.disabledStructures.add(Identifier.withDefaultNamespace("village_plains"));
 		builder.forcedStructures.add(Identifier.withDefaultNamespace("desert_pyramid"));
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
-		RandomState randomState = randomState(helper, generator);
+		Loaded loaded = load(helper, builder.build());
+		NoiseBasedChunkGenerator generator = loaded.overworld();
 		net.minecraft.world.level.chunk.ChunkGeneratorStructureState state =
-			generator.createState(registries(helper).lookupOrThrow(Registries.STRUCTURE_SET), randomState, SEED);
+			generator.createState(loaded.registries().lookupOrThrow(Registries.STRUCTURE_SET), loaded.randomState(generator), SEED);
 		Set<String> sets = state.possibleStructureSets().stream()
 			.map(Holder::getRegisteredName)
 			.collect(Collectors.toSet());
@@ -260,7 +331,7 @@ public class SingleBiomeGameTests {
 		check(helper, sets.contains("minecraft:strongholds"), "Strongholds should still generate: " + sets);
 		check(helper, !sets.contains("minecraft:ocean_monuments"), "Ocean monuments do not belong in plains: " + sets);
 		net.minecraft.core.Registry<net.minecraft.world.level.levelgen.structure.Structure> structures =
-			registries(helper).lookupOrThrow(Registries.STRUCTURE);
+			loaded.registries().lookupOrThrow(Registries.STRUCTURE);
 		check(helper, !state.getPlacementsForStructure(structures.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructures.DESERT_PYRAMID)).isEmpty(),
 			"Forced desert pyramid should be findable with /locate");
 		check(helper, state.getPlacementsForStructure(structures.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_PLAINS)).isEmpty(),
@@ -276,7 +347,7 @@ public class SingleBiomeGameTests {
 
 	/** Biome counts at the surface over a coarse grid, and average ground height per biome. */
 	private static java.util.Map<ResourceKey<Biome>, double[]> surfaceBiomes(final GameTestHelper helper, final SingleBiomeConfig config) {
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		NoiseBasedChunkGenerator generator = generator(helper, config);
 		RandomState randomState = randomState(helper, generator);
 		net.minecraft.world.level.biome.BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(randomState);
 		java.util.Map<ResourceKey<Biome>, double[]> result = new java.util.HashMap<>();
@@ -335,7 +406,7 @@ public class SingleBiomeGameTests {
 		java.util.Map<ResourceKey<Biome>, Integer> withoutCaves = undergroundBiomes(helper, noCaves.build());
 		check(helper, withoutCaves.keySet().equals(Set.of(Biomes.PLAINS)), "Without cave biomes everything should be plains: " + withoutCaves);
 
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config(helper, Biomes.PLAINS).build());
+		NoiseBasedChunkGenerator generator = generator(helper, config(helper, Biomes.PLAINS).build());
 		Set<String> sets = generator.createState(registries(helper).lookupOrThrow(Registries.STRUCTURE_SET), randomState(helper, generator), SEED)
 			.possibleStructureSets().stream().map(Holder::getRegisteredName).collect(Collectors.toSet());
 		check(helper, sets.contains("minecraft:ancient_cities"), "Ancient cities should be possible with the deep dark kept: " + sets);
@@ -343,7 +414,7 @@ public class SingleBiomeGameTests {
 	}
 
 	private static java.util.Map<ResourceKey<Biome>, Integer> undergroundBiomes(final GameTestHelper helper, final SingleBiomeConfig config) {
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		NoiseBasedChunkGenerator generator = generator(helper, config);
 		RandomState randomState = randomState(helper, generator);
 		net.minecraft.world.level.biome.BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(randomState);
 		java.util.Map<ResourceKey<Biome>, Integer> counts = new java.util.HashMap<>();
@@ -357,9 +428,9 @@ public class SingleBiomeGameTests {
 		return counts;
 	}
 
-	@GameTest
+	@GameTest(maxTicks = 2400)
 	@SuppressWarnings("deprecation")
-	public void addedFeaturesGenerateEverywhere(final GameTestHelper helper) {
+	public void addedFeaturesGenerateEverywhere(final GameTestHelper helper) throws java.io.IOException {
 		net.minecraft.core.Registry<PlacedFeature> features = registries(helper).lookupOrThrow(Registries.PLACED_FEATURE);
 		Holder<PlacedFeature> trees = features.getOrThrow(net.minecraft.data.worldgen.placement.VegetationPlacements.TREES_PLAINS);
 		Holder<PlacedFeature> emerald = features.getOrThrow(net.minecraft.data.worldgen.placement.OrePlacements.ORE_EMERALD);
@@ -368,32 +439,32 @@ public class SingleBiomeGameTests {
 		builder.biomes.add(biome(helper, Biomes.PLAINS));
 		builder.addedFeatures.add(new SingleBiomeConfig.AddedFeature(GenerationStep.Decoration.VEGETAL_DECORATION, trees));
 		builder.addedFeatures.add(new SingleBiomeConfig.AddedFeature(GenerationStep.Decoration.UNDERGROUND_ORES, emerald));
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
-		generator.validate();
+		Loaded loaded = load(helper, builder.build());
+		loaded.overworld().validate();
 		for (ResourceKey<Biome> key : List.of(Biomes.DESERT, Biomes.PLAINS, Biomes.DEEP_DARK)) {
-			BiomeGenerationSettings settings = generator.getBiomeGenerationSettings(biome(helper, key));
-			check(helper, settings.features().get(GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()).contains(trees), "Trees missing in " + key);
-			check(helper, settings.features().get(GenerationStep.Decoration.UNDERGROUND_ORES.ordinal()).contains(emerald), "Emerald ore missing in " + key);
+			Set<String> vegetation = loaded.biome(key).value().getGenerationSettings().features().get(GenerationStep.Decoration.VEGETAL_DECORATION.ordinal())
+				.stream().map(Holder::getRegisteredName).collect(Collectors.toSet());
+			Set<String> ores = loaded.biome(key).value().getGenerationSettings().features().get(GenerationStep.Decoration.UNDERGROUND_ORES.ordinal())
+				.stream().map(Holder::getRegisteredName).collect(Collectors.toSet());
+			check(helper, vegetation.contains("minecraft:trees_plains"), "Trees missing in " + key);
+			check(helper, ores.contains("minecraft:ore_emerald"), "Emerald ore missing in " + key);
 		}
 		helper.succeed();
 	}
 
+	/** Several surface biomes and cave biomes: a multi noise source whose entries are all on the world's biomes. */
 	@GameTest
-	public void oldSavesStillLoad(final GameTestHelper helper) {
-		RegistryOps<JsonElement> ops = registries(helper).createSerializationContext(JsonOps.INSTANCE);
-		JsonElement old = com.google.gson.JsonParser.parseString(
-			"{\"type\":\"bettersinglebiome:single_biome\",\"biome\":\"minecraft:desert\",\"settings\":\"minecraft:overworld\",\"fluid\":\"none\"}"
-		);
-		SingleBiomeConfig config = SingleBiomeSource.configOf(ChunkGenerator.CODEC.parse(ops, old).getOrThrow().getBiomeSource());
-		check(helper, config != null && config.biomes().size() == 1 && config.biome().is(Biomes.DESERT), "Old single biome field not read");
-		check(helper, config.caveBiomes().isEmpty(), "Worlds from 0.1.x had no cave biomes and must keep generating the same way");
-
+	public void biomeSourceEntries(final GameTestHelper helper) {
 		SingleBiomeConfig.Builder multi = config(helper, Biomes.DESERT);
 		multi.biomes.add(biome(helper, Biomes.SAVANNA));
-		JsonElement json = ChunkGenerator.CODEC.encodeStart(ops, SingleBiomeGenerator.create(multi.build())).getOrThrow();
-		check(helper, json.getAsJsonObject().has("biomes") && !json.getAsJsonObject().has("biome"), "Several biomes should be saved as a list: " + json);
-		check(helper, multi.build().equals(SingleBiomeSource.configOf(ChunkGenerator.CODEC.parse(ops, json).getOrThrow().getBiomeSource())),
-			"Multi biome config changed after round trip");
+		SingleBiomeConfig config = multi.build();
+		check(helper, !com.yoyolee.bettersinglebiome.world.BiomeLayout.isFixed(config), "Several biomes cannot use a fixed source");
+		Set<Holder<Biome>> used = com.yoyolee.bettersinglebiome.world.BiomeLayout.entries(config, null).stream()
+			.map(com.mojang.datafixers.util.Pair::getSecond).collect(Collectors.toSet());
+		check(helper, used.equals(Set.copyOf(config.allBiomes())), "Entries do not match the world's biomes: " + used);
+		SingleBiomeConfig.Builder single = config(helper, Biomes.DESERT);
+		single.caveBiomes.clear();
+		check(helper, com.yoyolee.bettersinglebiome.world.BiomeLayout.isFixed(single.build()), "One biome without caves should be a fixed source");
 		helper.succeed();
 	}
 
@@ -443,11 +514,12 @@ public class SingleBiomeGameTests {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.blockReplacements.put(Blocks.STONE, Blocks.ANDESITE);
 		builder.blockReplacements.put(Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK);
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 		NoiseGeneratorSettings settings = generator.generatorSettings().value();
 		check(helper, settings.defaultBlock().is(Blocks.ANDESITE), "Default block was not replaced");
-		check(helper, settings.materialRule().value() instanceof com.yoyolee.bettersinglebiome.terrain.BlockReplacementRule,
-			"Surface rule is not wrapped");
+		String rule = net.minecraft.world.level.levelgen.material.rule.MaterialRule.HOLDER_CODEC.encodeStart(
+			registries(helper).createSerializationContext(JsonOps.INSTANCE), settings.materialRule()).getOrThrow().toString();
+		check(helper, rule.contains("minecraft:snow_block") && !rule.contains("minecraft:grass_block"), "Surface rule blocks were not replaced");
 		NoiseColumn column = generator.getBaseColumn(0, 0, HEIGHT, randomState(helper, generator));
 		boolean anyAndesite = false;
 		for (int y = -60; y < 40; y++) {
@@ -498,7 +570,7 @@ public class SingleBiomeGameTests {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.blockReplacements.put(Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK);
 		builder.blockReplacements.put(Blocks.DEEPSLATE, Blocks.BLACKSTONE);
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 		RandomState randomState = randomState(helper, generator);
 		List<java.util.concurrent.CompletableFuture<net.minecraft.world.level.chunk.ChunkAccess>> chunks = List.of(
 			generateChunk(helper, generator, randomState, 0, 0),
@@ -538,7 +610,7 @@ public class SingleBiomeGameTests {
 		SingleBiomeConfig config = SingleBiomeConfig.forDimension(
 			List.of(biome(helper, Biomes.CRIMSON_FOREST), biome(helper, Biomes.WARPED_FOREST)), nether
 		);
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(com.yoyolee.bettersinglebiome.world.BiomeLayout.source(config, null), nether);
 		RandomState randomState = randomState(helper, generator);
 		net.minecraft.world.level.biome.BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(randomState);
 		java.util.Map<ResourceKey<Biome>, Integer> counts = new java.util.HashMap<>();
@@ -564,13 +636,16 @@ public class SingleBiomeGameTests {
 		helper.succeed();
 	}
 
-	@GameTest
-	public void borrowedMobSpawnsAreMerged(final GameTestHelper helper) {
+	@GameTest(maxTicks = 2400)
+	public void borrowedMobSpawnsAreMerged(final GameTestHelper helper) throws java.io.IOException {
 		net.minecraft.world.level.biome.MobSpawnSettings mushroom = biome(helper, Biomes.MUSHROOM_FIELDS).value().getAttributes()
 			.applyModifier(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS, net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
 		check(helper, mushroom.getMobsToSpawn(net.minecraft.world.entity.MobCategory.MONSTER).isEmpty(), "Mushroom fields should have no monsters in vanilla");
-		com.yoyolee.bettersinglebiome.world.MobSpawnMerger merger = new com.yoyolee.bettersinglebiome.world.MobSpawnMerger(List.of(biome(helper, Biomes.PLAINS)));
-		net.minecraft.world.level.biome.MobSpawnSettings merged = merger.apply(mushroom);
+		SingleBiomeConfig.Builder builder = config(helper, Biomes.MUSHROOM_FIELDS);
+		builder.spawnBiomes.add(biome(helper, Biomes.PLAINS));
+		Loaded loaded = load(helper, builder.build());
+		net.minecraft.world.level.biome.MobSpawnSettings merged = loaded.biome(Biomes.MUSHROOM_FIELDS).value().getAttributes()
+			.applyModifier(net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS, net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
 		Set<String> monsters = merged.getMobsToSpawn(net.minecraft.world.entity.MobCategory.MONSTER).unwrap().stream()
 			.map(entry -> net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entry.value().type()).getPath()).collect(Collectors.toSet());
 		Set<String> creatures = merged.getMobsToSpawn(net.minecraft.world.entity.MobCategory.CREATURE).unwrap().stream()
@@ -578,7 +653,6 @@ public class SingleBiomeGameTests {
 		check(helper, monsters.contains("zombie"), "Zombies should be borrowed from plains: " + monsters);
 		check(helper, creatures.contains("mooshroom") && creatures.contains("cow"),
 			"Mooshrooms should stay and cows be added: " + creatures);
-		check(helper, merger.apply(mushroom) == merged, "Merged settings should be cached");
 		helper.succeed();
 	}
 
@@ -598,7 +672,7 @@ public class SingleBiomeGameTests {
 		for (ResourceKey<NoiseGeneratorSettings> key : List.of(NoiseGeneratorSettings.CAVES, NoiseGeneratorSettings.FLOATING_ISLANDS)) {
 			SingleBiomeConfig.Builder special = config(helper, Biomes.PLAINS);
 			special.settings = registries(helper).lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(key);
-			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(special.build());
+			NoiseBasedChunkGenerator generator = generator(helper, special.build());
 			NoiseColumn column = generator.getBaseColumn(0, 0, HEIGHT, randomState(helper, generator));
 			check(helper, column != null, "No column for " + key);
 		}
@@ -611,22 +685,28 @@ public class SingleBiomeGameTests {
 		ocean.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(coastNoise(helper), 800, 200, 0.0F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.OCEAN));
 		SingleBiomeConfig.Builder voidAround = config(helper, Biomes.PLAINS);
 		voidAround.continent = Optional.of(new com.yoyolee.bettersinglebiome.world.ContinentSettings(coastNoise(helper), 800, 200, 0.0F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID));
+		voidAround.carvers = false;
 		for (SingleBiomeConfig.Builder builder : List.of(ocean, voidAround)) {
 			boolean isVoid = builder == voidAround;
-			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 			RandomState randomState = randomState(helper, generator);
+			// The void is cleared by a material rule, which only real chunks run (base columns do not).
+			com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain terrain = isVoid
+				? com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(registries(helper), builder.build(), biome(helper, Biomes.PLAINS), SEED)
+				: null;
+			int step = isVoid ? 300 : 100;
 			int insideWet = 0, inside = 0, outsideWet = 0, outsideSolid = 0, outside = 0;
-			for (int x = -2000; x <= 2000; x += 100) {
-				for (int z = -2000; z <= 2000; z += 100) {
+			for (int x = -2000; x <= 2000; x += step) {
+				for (int z = -2000; z <= 2000; z += step) {
 					double distance = Math.sqrt((double) x * x + (double) z * z);
 					if (distance > 700 && distance < 1100) {
 						continue;
 					}
-					NoiseColumn column = generator.getBaseColumn(x, z, HEIGHT, randomState);
+					java.util.function.IntFunction<BlockState> column = blockColumn(generator, randomState, terrain, x, z);
 					boolean wet = false;
 					boolean solid = false;
 					for (int y = -60; y < 200; y++) {
-						BlockState state = column.getBlock(y);
+						BlockState state = column.apply(y);
 						wet |= isVoid ? !state.getFluidState().isEmpty() : state.is(Blocks.WATER);
 						solid |= !state.isAir() && state.getFluidState().isEmpty();
 					}
@@ -651,13 +731,14 @@ public class SingleBiomeGameTests {
 	}
 
 	@GameTest
-	public void structureSpacingScales(final GameTestHelper helper) {
+	public void structureSpacingScales(final GameTestHelper helper) throws java.io.IOException {
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.structureSpacing = 0.5F;
 		builder.structureSetSpacing.put(Identifier.withDefaultNamespace("pillager_outposts"), 2.0F);
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		Loaded loaded = load(helper, builder.build());
+		NoiseBasedChunkGenerator generator = loaded.overworld();
 		net.minecraft.world.level.chunk.ChunkGeneratorStructureState state =
-			generator.createState(registries(helper).lookupOrThrow(Registries.STRUCTURE_SET), randomState(helper, generator), SEED);
+			generator.createState(loaded.registries().lookupOrThrow(Registries.STRUCTURE_SET), loaded.randomState(generator), SEED);
 		net.minecraft.core.Registry<net.minecraft.world.level.levelgen.structure.StructureSet> vanilla = registries(helper).lookupOrThrow(Registries.STRUCTURE_SET);
 		java.util.Map<String, Integer> spacing = new java.util.HashMap<>();
 		state.possibleStructureSets().forEach(set -> {
@@ -671,7 +752,7 @@ public class SingleBiomeGameTests {
 			vanilla.getValue(net.minecraft.resources.ResourceKey.create(Registries.STRUCTURE_SET, Identifier.withDefaultNamespace("pillager_outposts"))).placement()).spacing();
 		check(helper, spacing.get("minecraft:village_plains") == Math.round(vanillaVillages * 0.5F), "Villages not twice as close: " + spacing);
 		check(helper, spacing.get("minecraft:pillager_outpost") == Math.round(vanillaOutposts * 2.0F), "Outpost override ignored: " + spacing);
-		check(helper, !state.getPlacementsForStructure(registries(helper).lookupOrThrow(Registries.STRUCTURE)
+		check(helper, !state.getPlacementsForStructure(loaded.registries().lookupOrThrow(Registries.STRUCTURE)
 			.getOrThrow(net.minecraft.world.level.levelgen.structure.BuiltinStructures.VILLAGE_PLAINS)).isEmpty(), "Villages not locatable");
 		helper.succeed();
 	}
@@ -684,7 +765,7 @@ public class SingleBiomeGameTests {
 		for (float coverage : new float[]{0.25F, 0.6F}) {
 			SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
 			builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE)).with(coverage, 1.0F, 100, 48).withLayers(1, 64));
-			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 			RandomState randomState = randomState(helper, generator);
 			int land = 0, columns = 0;
 			for (int x = -2048; x < 2048; x += 64) {
@@ -727,9 +808,11 @@ public class SingleBiomeGameTests {
 			v.hasFixedTime(), v.hasSkyLight(), v.hasCeiling(), v.hasEnderDragonFight(), v.coordinateScale(), -128, 768, 768, v.infiniburn(), v.ambientLight(),
 			v.monsterSettings(), v.skybox(), v.cardinalLightType(), v.attributes(), v.timelines(), v.defaultClock());
 		SingleBiomeConfig plain = config(helper, Biomes.PLAINS).build();
-		NoiseBasedChunkGenerator normal = SingleBiomeGenerator.create(plain);
-		check(helper, SingleBiomeGenerator.fitTo(normal, vanilla) == normal, "a vanilla-height world must keep its generator");
-		NoiseBasedChunkGenerator tall = (NoiseBasedChunkGenerator) SingleBiomeGenerator.fitTo(normal, Holder.direct(tallType));
+		NoiseBasedChunkGenerator normal = generator(helper, plain);
+		net.minecraft.world.level.levelgen.NoiseSettings base = normal.generatorSettings().value().noiseSettings();
+		check(helper, com.yoyolee.bettersinglebiome.world.WorldHeight.of(vanilla.value(), base).isEmpty(), "a vanilla-height world must keep its height");
+		Optional<com.yoyolee.bettersinglebiome.world.WorldHeight> tallHeightSetting = com.yoyolee.bettersinglebiome.world.WorldHeight.of(tallType, base);
+		NoiseBasedChunkGenerator tall = generator(helper, plain.withWorldHeight(tallHeightSetting));
 		check(helper, tall.getMinY() == -128 && tall.getGenDepth() == 768, "terrain range " + tall.getMinY() + " + " + tall.getGenDepth());
 		// The surface stays where it was; nothing new grows in the added space above.
 		LevelHeightAccessor tallHeight = LevelHeightAccessor.create(-128, 768);
@@ -754,7 +837,7 @@ public class SingleBiomeGameTests {
 			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 		builder.islands = Optional.of(com.yoyolee.bettersinglebiome.world.IslandSettings.defaults(registries(helper).lookupOrThrow(Registries.NOISE)).with(0.5F, 1.0F, 420, 48).withLayers(1, 64));
-		NoiseBasedChunkGenerator high = (NoiseBasedChunkGenerator) SingleBiomeGenerator.fitTo(SingleBiomeGenerator.create(builder.build()), Holder.direct(tallType));
+		NoiseBasedChunkGenerator high = generator(helper, builder.build().withWorldHeight(tallHeightSetting));
 		RandomState highState = randomState(helper, high);
 		int top = Integer.MIN_VALUE;
 		for (int x = -64; x <= 64; x += 16) {
@@ -767,7 +850,7 @@ public class SingleBiomeGameTests {
 	}
 
 	@GameTest
-	public void lowerIslandLayersGetVegetation(final GameTestHelper helper) {
+	public void lowerIslandLayersGetVegetation(final GameTestHelper helper) throws java.io.IOException {
 		Holder.Reference<net.minecraft.world.level.levelgen.synth.NormalNoise> noise =
 			registries(helper).lookupOrThrow(Registries.NOISE).getOrThrow(com.yoyolee.bettersinglebiome.world.IslandSettings.NOISE);
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
@@ -777,10 +860,9 @@ public class SingleBiomeGameTests {
 			registries(helper), config, biome(helper, Biomes.FOREST), 12345L);
 		com.yoyolee.bettersinglebiome.custom.preview.PreviewLevel level = new com.yoyolee.bettersinglebiome.custom.preview.PreviewLevel(terrain, registries(helper), 12345L);
 		net.minecraft.world.level.levelgen.placement.PlacementContext context = new net.minecraft.world.level.levelgen.placement.PlacementContext(
-			level, SingleBiomeGenerator.create(config), Optional.empty());
+			level, generator(helper, config), Optional.empty());
 		// Surface features of the world's biomes are placed on every layer (count_on_every_layer).
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
-		List<net.minecraft.world.level.levelgen.placement.PlacedFeature> vegetation = generator.getBiomeGenerationSettings(biome(helper, Biomes.FOREST))
+		List<net.minecraft.world.level.levelgen.placement.PlacedFeature> vegetation = load(helper, config).biome(Biomes.FOREST).value().getGenerationSettings()
 			.features().get(net.minecraft.world.level.levelgen.GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()).stream().map(Holder::value).toList();
 		check(helper, vegetation.stream().noneMatch(feature -> com.yoyolee.bettersinglebiome.world.EveryLayerPlacement.rewrite(feature.placement()) != null),
 			"Some vegetation is still placed on the top surface only");
@@ -825,7 +907,7 @@ public class SingleBiomeGameTests {
 			SingleBiomeConfig.Builder builder = config(helper, Biomes.PLAINS);
 			builder.terrain = SingleBiomeConfig.TerrainMode.VANILLA;
 			builder.climateScale = com.yoyolee.bettersinglebiome.world.ClimateScale.VANILLA.with(com.yoyolee.bettersinglebiome.world.ClimateScale.Axis.CONTINENTALNESS, sizes[i]);
-			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 			RandomState randomState = randomState(helper, generator);
 			// Coastlines crossed along a long line: larger continents mean fewer.
 			boolean wasLand = false;
@@ -964,7 +1046,7 @@ public class SingleBiomeGameTests {
 		check(helper, islands.layers() == 3, "New worlds should get three layers");
 		SingleBiomeConfig.Builder builder = config(helper, Biomes.FOREST);
 		builder.islands = Optional.of(islands);
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 		RandomState randomState = randomState(helper, generator);
 		int columns = 0, stacked = 0;
 		int[] landPerLayer = new int[islands.layers()];
@@ -1132,38 +1214,7 @@ public class SingleBiomeGameTests {
 		}
 	}
 
-	@GameTest
-	public void customBiomePackIsEmbedded(final GameTestHelper helper) throws java.io.IOException {
-		com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition definition = new com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition(
-			"embed_test", "Embed Test", Biomes.DESERT, 2.0F, 0.0F, false, com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Colors.NONE,
-			com.yoyolee.bettersinglebiome.custom.CustomBiomeDefinition.Effects.NONE, com.yoyolee.bettersinglebiome.custom.FeatureChanges.NONE);
-		java.nio.file.Path world = java.nio.file.Files.createTempDirectory("bsb_world");
-		java.nio.file.Path datapacks = world.resolve("datapacks");
-		java.nio.file.Files.createDirectories(datapacks);
-		try {
-			com.yoyolee.bettersinglebiome.custom.CustomBiomes.save(definition, registries(helper));
-			check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.embed(datapacks), "nothing embedded");
-			check(helper, !com.yoyolee.bettersinglebiome.custom.CustomBiomes.embed(datapacks), "an existing world copy must be kept");
-			java.nio.file.Path copy = datapacks.resolve(com.yoyolee.bettersinglebiome.custom.CustomBiomes.PACK_NAME);
-			check(helper, java.nio.file.Files.isRegularFile(copy.resolve("bettersinglebiome_definitions/embed_test.json")), "definition missing from the copy");
-			check(helper, java.nio.file.Files.isRegularFile(copy.resolve("data/bettersinglebiome_custom/worldgen/biome/embed_test.json")), "biome JSON missing from the copy");
-			com.yoyolee.bettersinglebiome.custom.CustomBiomes.delete("embed_test", registries(helper));
-			com.yoyolee.bettersinglebiome.custom.CustomBiomes.useWorldPack(copy);
-			check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.terrainSource(definition.key()) == Biomes.DESERT,
-				"the world copy should still know the biome after the config copy is deleted");
-			com.yoyolee.bettersinglebiome.custom.CustomBiomes.useWorldPack(null);
-			check(helper, com.yoyolee.bettersinglebiome.custom.CustomBiomes.get(definition.key()).isEmpty(), "config definition should be gone");
-		} finally {
-			com.yoyolee.bettersinglebiome.custom.CustomBiomes.useWorldPack(null);
-			com.yoyolee.bettersinglebiome.custom.CustomBiomes.delete("embed_test", registries(helper));
-			try (var walk = java.nio.file.Files.walk(world)) {
-				for (java.nio.file.Path file : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
-					java.nio.file.Files.delete(file);
-				}
-			}
-		}
-		helper.succeed();
-	}
+
 
 	@GameTest
 	public void customBiomeJsonDecodes(final GameTestHelper helper) {
@@ -1375,7 +1426,7 @@ public class SingleBiomeGameTests {
 
 	@GameTest(maxTicks = 2400)
 	public void vanillaProjectionMatchesJava(final GameTestHelper helper) {
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config(helper, Biomes.PLAINS).build());
+		NoiseBasedChunkGenerator generator = generator(helper, config(helper, Biomes.PLAINS).build());
 		RandomState randomState = randomState(helper, generator);
 		java.util.Random random = new java.util.Random(7);
 		int checked = 0;
@@ -1413,7 +1464,7 @@ public class SingleBiomeGameTests {
 			chosen.forEach(key -> builder.biomes.add(biome(helper, key)));
 			builder.terrain = SingleBiomeConfig.TerrainMode.VANILLA;
 			builder.biomePlacement = placement;
-			NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+			NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 			RandomState randomState = randomState(helper, generator);
 			java.util.Map<ResourceKey<Biome>, Integer> found = new java.util.HashMap<>();
 			var resolver = generator.getBiomeSource().createResolver(randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED));
@@ -1590,7 +1641,7 @@ public class SingleBiomeGameTests {
 		com.yoyolee.bettersinglebiome.world.ContinentSettings continent = new com.yoyolee.bettersinglebiome.world.ContinentSettings(
 			coastNoise(helper), 800, 150, 0.6F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.OCEAN);
 		builder.continent = Optional.of(continent);
-		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(builder.build());
+		NoiseBasedChunkGenerator generator = generator(helper, builder.build());
 		RandomState randomState = randomState(helper, generator);
 		// The Java check (fluids, structures, preview) must match the terrain's density function.
 		net.minecraft.world.level.levelgen.densityfunction.DensityFunction distance =
@@ -1628,23 +1679,27 @@ public class SingleBiomeGameTests {
 		com.yoyolee.bettersinglebiome.world.ContinentSettings voidContinent =
 			continent.with(800, 150, 0.6F, com.yoyolee.bettersinglebiome.world.ContinentSettings.Outside.VOID);
 		voidBuilder.continent = Optional.of(voidContinent);
-		NoiseBasedChunkGenerator voidGenerator = SingleBiomeGenerator.create(voidBuilder.build());
+		// The preview has one biome everywhere; in the world the void has its own biome, without carvers.
+		voidBuilder.carvers = false;
+		NoiseBasedChunkGenerator voidGenerator = generator(helper, voidBuilder.build());
 		RandomState voidState = randomState(helper, voidGenerator);
+		com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain voidTerrain =
+			com.yoyolee.bettersinglebiome.custom.preview.PreviewTerrain.of(registries(helper), voidBuilder.build(), biome(helper, Biomes.PLAINS), SEED);
 		int outsideChecked = 0;
 		int landChecked = 0;
-		for (int x = -2400; x <= 2400; x += 96) {
-			for (int z = -2400; z <= 2400; z += 96) {
+		for (int x = -2400; x <= 2400; x += 192) {
+			for (int z = -2400; z <= 2400; z += 192) {
 				boolean outside = voidContinent.isOutside(voidState, x, z);
 				boolean pastRadius = voidContinent.isPastRadius(voidState, x, z);
 				if (!pastRadius && voidContinent.coastDistance(voidState, x, z) > 600) {
 					continue;
 				}
-				NoiseColumn column = voidGenerator.getBaseColumn(x, z, HEIGHT, voidState);
+				java.util.function.IntFunction<BlockState> column = blockColumn(voidGenerator, voidState, voidTerrain, x, z);
 				boolean wet = false;
 				boolean solid = false;
 				BlockState topBlock = Blocks.AIR.defaultBlockState();
 				for (int y = -60; y < 200; y++) {
-					BlockState state = column.getBlock(y);
+					BlockState state = column.apply(y);
 					wet |= !state.getFluidState().isEmpty();
 					solid |= !state.isAir() && state.getFluidState().isEmpty();
 					if (!state.isAir()) {
@@ -1662,7 +1717,7 @@ public class SingleBiomeGameTests {
 				}
 			}
 		}
-		check(helper, outsideChecked > 100 && landChecked > 20, "Too few samples: outside=" + outsideChecked + " land=" + landChecked);
+		check(helper, outsideChecked > 25 && landChecked > 5, "Too few samples: outside=" + outsideChecked + " land=" + landChecked);
 		helper.succeed();
 	}
 }
