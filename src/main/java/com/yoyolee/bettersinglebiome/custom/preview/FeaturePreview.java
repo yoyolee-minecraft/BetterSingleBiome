@@ -21,9 +21,6 @@ import net.minecraft.world.level.levelgen.placement.RepeatingPlacement;
 
 /** What one placed feature looks like, and where it lands, in a {@link PreviewTerrain}. */
 public final class FeaturePreview {
-	/** How many places around the middle are tried before giving up on a feature that did not fit. */
-	private static final int ATTEMPTS = 24;
-
 	private FeaturePreview() {
 	}
 
@@ -36,35 +33,101 @@ public final class FeaturePreview {
 	}
 
 	/**
-	 * One occurrence of the feature: the per-chunk count, rarity, spreading over the chunk and the biome
-	 * check are left out, everything else (heights, patches, filters) works as in a real world.
+	 * One occurrence of the feature. Candidate places come from the feature's own placement as far as
+	 * its spread over the chunk ({@code in_square}), without rarity or the biome check, in chunks
+	 * spiralling out from the middle; the rest of the placement (heights, patch tries, filters) then
+	 * runs from each candidate until the feature places something.
 	 */
 	public static Shape shape(final PreviewTerrain terrain, final RegistryAccess registries, final PlacedFeature feature, final long seed) {
-		List<PlacementModifier> placement = singlePlacement(feature.placement());
-		RandomSource attempts = RandomSource.create(seed);
-		String error = null;
-		for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-			// The middle first, then further out where the middle is water or too steep.
-			int spread = attempt * 6;
-			int x = attempt == 0 ? 0 : attempts.nextIntBetweenInclusive(-spread, spread);
-			int z = attempt == 0 ? 0 : attempts.nextIntBetweenInclusive(-spread, spread);
-			PreviewLevel level = new PreviewLevel(terrain, registries, seed + attempt);
-			try {
-				place(level, terrain, feature.feature().value(), placement, RandomSource.create(seed + attempt * 31L),
-					new BlockPos(x, terrain.bounds().getMinY(), z));
-			} catch (RuntimeException e) {
-				// A feature that needs a real world (structure templates) cannot be previewed.
-				error = String.valueOf(e.getMessage());
+		List<PlacementModifier> all = feature.placement().stream()
+			.filter(modifier -> !(modifier instanceof BiomeFilter || modifier instanceof RarityFilter || modifier instanceof RandomChancePlacement))
+			.toList();
+		int square = -1;
+		for (int i = 0; i < all.size(); i++) {
+			if (all.get(i) instanceof InSquarePlacement) {
+				square = i;
 				break;
 			}
-			if (level.touched()) {
-				Map<BlockPos, BlockState> changes = level.changes();
-				if (!changes.isEmpty()) {
-					return new Shape(Map.copyOf(changes), ground(level, changes), Optional.empty());
+		}
+		List<PlacementModifier> spread = all.subList(0, square + 1);
+		List<PlacementModifier> occurrence = all.subList(square + 1, all.size());
+		long deadline = System.nanoTime() + SEARCH_NANOS;
+		int attempts = 0;
+		PreviewLevel level = new PreviewLevel(terrain, registries, seed);
+		for (int[] chunk : spiral(SEARCH_RADIUS)) {
+			RandomSource random = RandomSource.create(seed ^ (chunk[0] * 341873128712L + chunk[1] * 132897987541L));
+			BlockPos chunkOrigin = new BlockPos(chunk[0] * 16, terrain.bounds().getMinY(), chunk[1] * 16);
+			List<BlockPos> candidates;
+			try {
+				candidates = run(level, terrain, spread, random, List.of(chunkOrigin));
+			} catch (RuntimeException e) {
+				return failed(e);
+			}
+			for (BlockPos candidate : candidates) {
+				if (attempts++ >= MAX_ATTEMPTS || System.nanoTime() > deadline) {
+					return new Shape(Map.of(), Map.of(), Optional.of(NOTHING_PLACED));
+				}
+				try {
+					for (BlockPos pos : run(level, terrain, occurrence, random, List.of(candidate))) {
+						feature.feature().value().place(level, terrain.generator(), random, pos);
+					}
+				} catch (RuntimeException e) {
+					return failed(e);
+				}
+				if (level.touched()) {
+					Map<BlockPos, BlockState> changes = level.changes();
+					if (!changes.isEmpty()) {
+						return new Shape(Map.copyOf(changes), ground(level, changes), Optional.empty());
+					}
+					level = new PreviewLevel(terrain, registries, seed + attempts);
 				}
 			}
 		}
-		return new Shape(Map.of(), Map.of(), Optional.of(error != null ? error : "nothing placed"));
+		return new Shape(Map.of(), Map.of(), Optional.of(NOTHING_PLACED));
+	}
+
+	/** The error {@link #shape} gives when it found no place where the feature put down any block. */
+	public static final String NOTHING_PLACED = "nothing placed";
+	private static final int SEARCH_RADIUS = 6;
+	private static final int MAX_ATTEMPTS = 400;
+	private static final long SEARCH_NANOS = 4_000_000_000L;
+
+	private static Shape failed(final RuntimeException e) {
+		// A feature that needs a real world (structure templates) cannot be previewed.
+		if (System.getenv("BSB_PREVIEW_TRACE") != null) {
+			e.printStackTrace();
+		}
+		return new Shape(Map.of(), Map.of(), Optional.of(String.valueOf(e.getMessage())));
+	}
+
+	/** Chunk offsets in rings around (0, 0), nearest first. */
+	private static List<int[]> spiral(final int radius) {
+		List<int[]> result = new ArrayList<>();
+		for (int ring = 0; ring <= radius; ring++) {
+			for (int x = -ring; x <= ring; x++) {
+				for (int z = -ring; z <= ring; z++) {
+					if (Math.max(Math.abs(x), Math.abs(z)) == ring) {
+						result.add(new int[]{x, z});
+					}
+				}
+			}
+		}
+		return result;
+	}
+
+	private static List<BlockPos> run(
+		final PreviewLevel level, final PreviewTerrain terrain, final List<PlacementModifier> placement, final RandomSource random, final List<BlockPos> start
+	) {
+		PlacementContext context = new PlacementContext(level, terrain.generator(), Optional.empty());
+		List<BlockPos> positions = start;
+		for (PlacementModifier modifier : placement) {
+			List<BlockPos> next = new ArrayList<>();
+			for (BlockPos pos : positions) {
+				modifier.modify(context, random, pos, next::add);
+			}
+			positions = next;
+		}
+		return positions;
 	}
 
 	/**
@@ -93,47 +156,6 @@ public final class FeaturePreview {
 			}
 		}
 		return result;
-	}
-
-	/** Drops what spreads a feature over the chunk or makes it rare, keeps what shapes one occurrence. */
-	static List<PlacementModifier> singlePlacement(final List<PlacementModifier> placement) {
-		int square = -1;
-		for (int i = 0; i < placement.size(); i++) {
-			if (placement.get(i) instanceof InSquarePlacement) {
-				square = i;
-				break;
-			}
-		}
-		List<PlacementModifier> result = new ArrayList<>();
-		for (int i = 0; i < placement.size(); i++) {
-			PlacementModifier modifier = placement.get(i);
-			if (i == square || modifier instanceof BiomeFilter || modifier instanceof RarityFilter || modifier instanceof RandomChancePlacement) {
-				continue;
-			}
-			if (i < square && modifier instanceof RepeatingPlacement) {
-				continue;
-			}
-			result.add(modifier);
-		}
-		return result;
-	}
-
-	private static void place(
-		final PreviewLevel level, final PreviewTerrain terrain, final Feature feature, final List<PlacementModifier> placement,
-		final RandomSource random, final BlockPos origin
-	) {
-		PlacementContext context = new PlacementContext(level, terrain.generator(), Optional.empty());
-		List<BlockPos> positions = List.of(origin);
-		for (PlacementModifier modifier : placement) {
-			List<BlockPos> next = new ArrayList<>();
-			for (BlockPos pos : positions) {
-				modifier.modify(context, random, pos, next::add);
-			}
-			positions = next;
-		}
-		for (BlockPos pos : positions) {
-			feature.place(level, terrain.generator(), random, pos);
-		}
 	}
 
 	/**

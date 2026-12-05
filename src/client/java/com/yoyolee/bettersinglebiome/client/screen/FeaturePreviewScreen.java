@@ -236,7 +236,7 @@ public class FeaturePreviewScreen extends Screen {
 		}
 		// 3D view of one occurrence.
 		if (result.shape().error().isPresent()) {
-			Component message = result.shape().error().get().equals("nothing placed")
+			Component message = result.shape().error().get().equals(FeaturePreview.NOTHING_PLACED)
 				? Component.translatable("bettersinglebiome.feature_preview.nothing")
 				: Component.translatable("bettersinglebiome.feature_preview.failed", result.shape().error().get());
 			int y = top + 6;
@@ -328,8 +328,9 @@ public class FeaturePreviewScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(final MouseButtonEvent event, final boolean doubleClick) {
-		if (event.button() == 0 && this.overView(event.x(), event.y())) {
+		if (this.overView(event.x(), event.y())) {
 			this.dragging = true;
+			this.setDragging(true);
 			return true;
 		}
 		return super.mouseClicked(event, doubleClick);
@@ -343,13 +344,32 @@ public class FeaturePreviewScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(final MouseButtonEvent event, final double dx, final double dy) {
-		if (this.dragging) {
-			this.yaw += dx * 0.02;
-			this.pitch = Math.max(-0.2, Math.min(Math.PI / 2 - 0.05, this.pitch + dy * 0.02));
-			this.textureDirty = true;
+		// Also when the press was not seen as starting on the view (another widget took it first).
+		if (this.dragging || this.overView(event.x(), event.y())) {
+			this.turn(dx * 0.02, dy * 0.02);
 			return true;
 		}
 		return super.mouseDragged(event, dx, dy);
+	}
+
+	private void turn(final double yaw, final double pitch) {
+		this.yaw += yaw;
+		this.pitch = Math.max(-0.2, Math.min(Math.PI / 2 - 0.05, this.pitch + pitch));
+		this.textureDirty = true;
+	}
+
+	/** Arrow keys turn the view too. */
+	@Override
+	public boolean keyPressed(final net.minecraft.client.input.KeyEvent event) {
+		if (event.isLeft() || event.isRight()) {
+			this.turn(event.isLeft() ? -Math.PI / 12 : Math.PI / 12, 0.0);
+			return true;
+		}
+		if (event.isUp() || event.isDown()) {
+			this.turn(0.0, event.isUp() ? Math.PI / 24 : -Math.PI / 24);
+			return true;
+		}
+		return super.keyPressed(event);
 	}
 
 	@Override

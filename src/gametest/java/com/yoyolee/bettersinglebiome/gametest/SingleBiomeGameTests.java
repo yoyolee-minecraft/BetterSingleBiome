@@ -761,6 +761,44 @@ public class SingleBiomeGameTests {
 				}
 			}
 		}
+		if (render != null) {
+			// Whole islands of the top layer (so nothing is cut off at the edge of the picture).
+			var mask = com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.islandMask(islands, islands.layers() - 1);
+			int found = 0;
+			java.util.Set<Long> seen = new java.util.HashSet<>();
+			for (int sx = -3000; sx < 3000 && found < 3; sx += 64) {
+				for (int sz = -3000; sz < 3000 && found < 3; sz += 64) {
+					if (seen.contains(((long) sx << 32) ^ (sz & 0xffffffffL)) || randomState.sampleBlockValueUncached(mask, sx, 0, sz) <= 0.2) {
+						continue;
+					}
+					// Flood fill on an 8-block grid to find the island's extent.
+					int minX = sx, maxX = sx, minZ = sz, maxZ = sz;
+					java.util.ArrayDeque<int[]> queue = new java.util.ArrayDeque<>();
+					java.util.Set<Long> island = new java.util.HashSet<>();
+					queue.add(new int[]{sx, sz});
+					boolean tooBig = false;
+					while (!queue.isEmpty() && !tooBig) {
+						int[] p = queue.poll();
+						long key = ((long) p[0] << 32) ^ (p[1] & 0xffffffffL);
+						if (!island.add(key) || randomState.sampleBlockValueUncached(mask, p[0], 0, p[1]) <= 0) {
+							continue;
+						}
+						seen.add(key);
+						minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]);
+						tooBig = maxX - minX > 200 || maxZ - minZ > 200;
+						queue.add(new int[]{p[0] + 8, p[1]}); queue.add(new int[]{p[0] - 8, p[1]});
+						queue.add(new int[]{p[0], p[1] + 8}); queue.add(new int[]{p[0], p[1] - 8});
+					}
+					if (tooBig || maxX - minX < 40) {
+						continue;
+					}
+					int size = Math.max(maxX - minX, maxZ - minZ) + 32;
+					renderTerrain3d(generator, randomState, (minX + maxX) / 2 - size / 2, (minZ + maxZ) / 2 - size / 2, size,
+						islands.layerAltitude(islands.layers() - 1) - 70, new java.io.File(render, "island_3d_" + found + ".png"));
+					found++;
+				}
+			}
+		}
 		if (image != null) {
 			try {
 				javax.imageio.ImageIO.write(image, "png", new java.io.File(render, "island_layers.png"));
@@ -772,7 +810,87 @@ public class SingleBiomeGameTests {
 			check(helper, landPerLayer[layer] > columns * 0.08, "Layer " + layer + " has too little land: " + landPerLayer[layer] + "/" + columns);
 		}
 		check(helper, stacked > columns * 0.03, "Islands should hang above each other somewhere: " + stacked + "/" + columns);
+
+		// Tapered edges: near the rim of a layer-0 island the land is thin (no cliff of full thickness).
+		var rimMask = com.yoyolee.bettersinglebiome.terrain.TerrainTransformer.islandMask(islands, 0);
+		int rimColumns = 0, thickRims = 0;
+		for (int x = -3000; x < 3000 && rimColumns < 200; x += 7) {
+			for (int z = -3000; z < 3000 && rimColumns < 200; z += 211) {
+				double m = randomState.sampleBlockValueUncached(rimMask, x, 0, z);
+				if (m <= 0.0 || m > 0.02) {
+					continue;
+				}
+				NoiseColumn column = generator.getBaseColumn(x, z, HEIGHT, randomState);
+				int solid = 0;
+				for (int y = islands.altitude() - 60; y < islands.altitude() + 20; y++) {
+					BlockState state = column.getBlock(y);
+					if (!state.isAir() && state.getFluidState().isEmpty()) {
+						solid++;
+					}
+				}
+				rimColumns++;
+				if (solid > 16) {
+					thickRims++;
+				}
+			}
+		}
+		check(helper, rimColumns > 50 && thickRims < rimColumns / 10, "Island rims should be thin: " + thickRims + "/" + rimColumns + " thick");
+
+		// Worlds saved before tapered edges existed keep the old shape.
+		com.google.gson.JsonObject old = new com.google.gson.JsonObject();
+		old.addProperty("layers", 3);
+		var decoded = com.yoyolee.bettersinglebiome.world.IslandSettings.CODEC.parse(registries(helper).createSerializationContext(JsonOps.INSTANCE), old).getOrThrow();
+		check(helper, !decoded.taperedEdges() && islands.taperedEdges(), "Old worlds must keep steep edges, new worlds get tapered ones");
 		helper.succeed();
+	}
+
+	/** Renders the solid blocks of a square of terrain in 3D (grass, dirt, stone by depth), for checking shapes by eye. */
+	private static void renderTerrain3d(
+		final NoiseBasedChunkGenerator generator, final RandomState randomState, final int x0, final int z0, final int size, final int fromY,
+		final java.io.File file
+	) {
+		int minY = HEIGHT.getMinY(), height = HEIGHT.getHeight();
+		boolean[][][] solid = new boolean[size][size][];
+		for (int x = 0; x < size; x++) {
+			for (int z = 0; z < size; z++) {
+				NoiseColumn column = generator.getBaseColumn(x0 + x, z0 + z, HEIGHT, randomState);
+				solid[x][z] = new boolean[height];
+				for (int i = 0; i < height; i++) {
+					BlockState state = column.getBlock(minY + i);
+					solid[x][z][i] = !state.isAir() && state.getFluidState().isEmpty();
+				}
+			}
+		}
+		java.util.Map<BlockPos, com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.Voxel> voxels = new java.util.HashMap<>();
+		for (int x = 0; x < size; x++) {
+			for (int z = 0; z < size; z++) {
+				for (int i = 0; i < height; i++) {
+					if (!solid[x][z][i] || minY + i < fromY) {
+						continue;
+					}
+					boolean exposed = i == 0 || i == height - 1 || !solid[x][z][i - 1] || !solid[x][z][i + 1]
+						|| x == 0 || z == 0 || x == size - 1 || z == size - 1
+						|| !solid[x - 1][z][i] || !solid[x + 1][z][i] || !solid[x][z - 1][i] || !solid[x][z + 1][i];
+					if (!exposed) {
+						continue;
+					}
+					int depth = 0;
+					while (i + depth + 1 < height && solid[x][z][i + depth + 1] && depth < 4) {
+						depth++;
+					}
+					int color = depth == 0 ? 0x6a9a48 : depth < 4 ? 0x86603a : 0x8a8a8a;
+					voxels.put(new BlockPos(x, minY + i, z), new com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.Voxel(color, false));
+				}
+			}
+		}
+		int[] pixels = com.yoyolee.bettersinglebiome.custom.preview.VoxelRenderer.render(voxels, 900, 700, Math.PI / 5, 0.32, 1.0, 0xFFB0D0FF);
+		java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(900, 700, java.awt.image.BufferedImage.TYPE_INT_RGB);
+		out.setRGB(0, 0, 900, 700, pixels, 0, 900);
+		try {
+			javax.imageio.ImageIO.write(out, "png", file);
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
 	}
 
 	@GameTest

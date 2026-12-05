@@ -15,11 +15,16 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * than one layer, each layer is its own copy of the terrain {@code layerSpacing} blocks above the last,
  * cut by its own island noise, so islands also hang above and below each other.
  *
+ * <p>With {@code taperedEdges} (new worlds) each island is a lens: the land slopes down towards the rim,
+ * where it meets the underside, and hills of a lower layer may grow into the island above. Without it
+ * (worlds from 0.9.x and older) islands end in steep edges and layers keep a gap between them.
+ *
  * <p>The layered top/underside idea and the island noise shape follow the Aetherial Islands data pack by
  * Klinbee (MIT License, https://github.com/klinbee/Aetherial-Islands).
  */
 public record IslandSettings(
-	Holder.Reference<NormalNoise> noise, float coverage, float size, int altitude, int thickness, int layers, int layerSpacing
+	Holder.Reference<NormalNoise> noise, float coverage, float size, int altitude, int thickness, int layers, int layerSpacing,
+	boolean taperedEdges
 ) {
 	public static final int MAX_LAYERS = 4;
 	/** Highest base height the GUI allows for the top layer, leaving room for hills below the build limit. */
@@ -35,20 +40,23 @@ public record IslandSettings(
 		Codec.intRange(4, 160).optionalFieldOf("thickness", 48).forGetter(IslandSettings::thickness),
 		// Missing in 0.7.0 and older worlds: those keep a single layer.
 		Codec.intRange(1, MAX_LAYERS).optionalFieldOf("layers", 1).forGetter(IslandSettings::layers),
-		Codec.intRange(24, 160).optionalFieldOf("layer_spacing", 64).forGetter(IslandSettings::layerSpacing)
+		Codec.intRange(24, 160).optionalFieldOf("layer_spacing", 64).forGetter(IslandSettings::layerSpacing),
+		// Missing in 0.9.x and older worlds: those keep the steep edges and the gap between layers, so
+		// newly generated chunks still line up with the old ones.
+		Codec.BOOL.optionalFieldOf("tapered_edges", false).forGetter(IslandSettings::taperedEdges)
 	).apply(i, IslandSettings::new));
 
 	public static IslandSettings defaults(final Holder.Reference<NormalNoise> noise) {
 		// New worlds get three layers; worlds saved without the field keep one (see the codec).
-		return new IslandSettings(noise, 0.4F, 1.0F, 72, 40, 3, 72);
+		return new IslandSettings(noise, 0.4F, 1.0F, 72, 40, 3, 72, true);
 	}
 
 	public IslandSettings with(final float coverage, final float size, final int altitude, final int thickness) {
-		return new IslandSettings(this.noise, coverage, size, altitude, thickness, this.layers, this.layerSpacing);
+		return new IslandSettings(this.noise, coverage, size, altitude, thickness, this.layers, this.layerSpacing, this.taperedEdges);
 	}
 
 	public IslandSettings withLayers(final int layers, final int layerSpacing) {
-		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, layers, layerSpacing);
+		return new IslandSettings(this.noise, this.coverage, this.size, this.altitude, this.thickness, layers, layerSpacing, this.taperedEdges);
 	}
 
 	/** Base height of a layer: layer 0 is the lowest and holds the spawn island. */

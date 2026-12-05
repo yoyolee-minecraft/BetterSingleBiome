@@ -106,18 +106,9 @@ public final class PreviewLevel implements WorldGenLevel {
 
 	private ProtoChunk chunk(final int chunkX, final int chunkZ) {
 		return this.chunks.computeIfAbsent(ChunkPos.pack(chunkX, chunkZ), key -> {
-			ProtoChunk chunk = new ProtoChunk(new ChunkPos(chunkX, chunkZ), UpgradeData.EMPTY, this, this.containers, null);
-			int minY = this.getMinY();
-			for (int x = 0; x < 16; x++) {
-				for (int z = 0; z < 16; z++) {
-					for (int y = minY; y < minY + this.getHeight(); y++) {
-						BlockState state = this.terrain.get(chunkX * 16 + x, y, chunkZ * 16 + z);
-						if (!state.isAir()) {
-							chunk.getSection(chunk.getSectionIndex(y)).setBlockState(x, y & 15, z, state, false);
-						}
-					}
-				}
-			}
+			ProtoChunk chunk = new ProtoChunk(new ChunkPos(chunkX, chunkZ), UpgradeData.EMPTY, this.terrain.copySections(chunkX, chunkZ),
+				new net.minecraft.world.ticks.ProtoChunkTicks<>(), new net.minecraft.world.ticks.ProtoChunkTicks<>(), this, this.containers, null);
+			chunk.setPersistedStatus(ChunkStatus.FEATURES);
 			return chunk;
 		});
 	}
@@ -165,6 +156,25 @@ public final class PreviewLevel implements WorldGenLevel {
 			}
 		}
 		return this.getMinY();
+	}
+
+	/**
+	 * There is no light engine: sky light is full above the terrain's surface and dark below it, block
+	 * light is zero. Enough for features that check for darkness (mushrooms) or open sky.
+	 */
+	@Override
+	public int getBrightness(final net.minecraft.world.level.LightLayer layer, final BlockPos pos) {
+		return layer == net.minecraft.world.level.LightLayer.SKY && this.canSeeSky(pos) ? 15 : 0;
+	}
+
+	@Override
+	public int getRawBrightness(final BlockPos pos, final int darkening) {
+		return Math.max(0, this.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) - darkening);
+	}
+
+	@Override
+	public boolean canSeeSky(final BlockPos pos) {
+		return pos.getY() > this.terrain.surfaceY(pos.getX(), pos.getZ());
 	}
 
 	@Override

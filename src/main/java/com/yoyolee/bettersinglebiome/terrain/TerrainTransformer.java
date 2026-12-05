@@ -1,5 +1,7 @@
 package com.yoyolee.bettersinglebiome.terrain;
 
+import net.minecraft.util.CubicSpline;
+import net.minecraft.world.level.levelgen.densityfunction.op.SplineFunction;
 import com.mojang.logging.LogUtils;
 import com.yoyolee.bettersinglebiome.world.SingleBiomeConfig;
 import java.util.HashMap;
@@ -289,7 +291,9 @@ public final class TerrainTransformer {
 		// Towards an island's rim the terrain settles to the island's base level, the way vanilla land
 		// slopes down to a coast, so islands get gentle edges instead of cliffs.
 		DensityFunction inland = DensityFunctions.cache(DensityFunctions.clampedMap(islandMask(islands, layer), 0.0F, 0.45F, 0.0F, 1.0F));
-		DensityFunction rimLevel = DensityFunctions.constant(NoiseRouterData.GLOBAL_OFFSET + lift);
+		// The rim itself sits RIM_SLOPE blocks below the base level, so the land slopes gently down to the
+		// edge, where it meets the underside (see islandShape).
+		DensityFunction rimLevel = DensityFunctions.constant(NoiseRouterData.GLOBAL_OFFSET + lift - (islands.taperedEdges() ? RIM_SLOPE / 128.0F : 0.0F));
 		// A high factor squashes the 3D noise, so rims stay smooth instead of growing stone spires.
 		DensityFunction rimFactor = DensityFunctions.constant(8.0F);
 		for (OverworldFunctionSet<ResourceKey<DensityFunction>> set : FUNCTION_SETS) {
@@ -324,16 +328,58 @@ public final class TerrainTransformer {
 		return DensityFunctions.cache(DensityFunctions.max(mask, spawnIsland));
 	}
 
-	private static final float LAYER_GAP = 12.0F;
-
-	/** Bowl-shaped underside: depth grows with the square root of how far inside the island we are. */
+	/**
+	 * Underside of a lens-shaped island, after Aetherial Islands: at the rim it meets the top, and it
+	 * sinks along a smooth curve (finite slope at the rim, flat in the middle) to {@code thickness}
+	 * blocks below the island's base level.
+	 */
 	private static DensityFunction islandUnderside(
+		final com.yoyolee.bettersinglebiome.world.IslandSettings islands, final int layer, final DensityFunction mask
+	) {
+		if (!islands.taperedEdges()) {
+			return legacyUnderside(islands, layer, mask);
+		}
+		CubicSpline<SplineFunction.Coordinate> depth = CubicSpline.builder(new SplineFunction.Coordinate(mask))
+			.addPoint(0.0F, 0.0F, 3.757F)
+			.addPoint(0.7F, 1.0F, 0.0F)
+			.build();
+		return DensityFunctions.sub(
+			DensityFunctions.constant(islands.layerAltitude(layer) - RIM_DROP),
+			DensityFunctions.mul(DensityFunctions.spline(depth), DensityFunctions.constant(Math.max(islands.thickness() - RIM_DROP, 4.0F)))
+		);
+	}
+
+	/** Gap kept between layers in worlds without tapered edges. */
+	private static final float LEGACY_LAYER_GAP = 12.0F;
+
+	/** The underside of 0.9.x and older: depth grows with the square root of how far inside the island we are. */
+	private static DensityFunction legacyUnderside(
 		final com.yoyolee.bettersinglebiome.world.IslandSettings islands, final int layer, final DensityFunction mask
 	) {
 		DensityFunction depth = DensityFunctions.mul(
 			DensityFunctions.clampedMap(mask, 0.0F, 0.6F, 0.0F, 1.0F).sqrt(), DensityFunctions.constant(islands.thickness() - 3.0F)
 		);
 		return DensityFunctions.sub(DensityFunctions.constant(islands.layerAltitude(layer) - 3.0F), depth);
+	}
+
+	/** How far the land sinks towards an island's rim, before the top curves down to meet the underside. */
+	private static final float RIM_SLOPE = 10.0F;
+
+	/** How far below an island's base level its rim lies, where top and underside meet. */
+	private static final float RIM_DROP = RIM_SLOPE;
+
+	/**
+	 * Highest the terrain may reach: at the rim the island's base level less {@link #RIM_DROP}, so the
+	 * top curves down to meet the underside; a little further in there is no limit any more.
+	 */
+	private static DensityFunction islandTop(final com.yoyolee.bettersinglebiome.world.IslandSettings islands, final int layer, final DensityFunction mask) {
+		CubicSpline<SplineFunction.Coordinate> rise = CubicSpline.builder(new SplineFunction.Coordinate(mask))
+			.addPoint(0.0F, 0.0F, 0.0F)
+			.addPoint(0.1F, 7.0F, 90.0F)
+			.addPoint(0.25F, 34.0F, 260.0F)
+			.addPoint(0.45F, 400.0F, 0.0F)
+			.build();
+		return DensityFunctions.add(DensityFunctions.constant(islands.layerAltitude(layer) - RIM_DROP), DensityFunctions.spline(rise));
 	}
 
 	private static final float[] LAYER_NOISE_SHIFT = {0.0F, 4000.0F, -8000.0F, 12000.0F};
@@ -357,27 +403,29 @@ public final class TerrainTransformer {
 		}
 		com.yoyolee.bettersinglebiome.world.IslandSettings islands = config.islands().get();
 		DensityFunction mask = islandMask(islands, layer);
-		int altitude = islands.layerAltitude(layer);
 		DensityFunction y = DensityFunctions.yClampedGradient(-2048, 2048, -2048.0F, 2048.0F);
-		// The underside hangs deeper towards the middle; the cap only trims stray terrain at the very rim
-		// (the surface itself already settles to the base level there, see addIslandLift).
 		DensityFunction underside = islandUnderside(islands, layer, mask);
+		DensityFunction aboveUnderside = DensityFunctions.mul(DensityFunctions.sub(y, underside), DensityFunctions.constant(1.0F / 16.0F));
+		if (islands.taperedEdges()) {
+			// A lens, like Aetherial Islands: the top and the underside meet at the rim, so the edges taper
+			// instead of ending in cliffs. Hills of a lower layer may grow up into the island above and join it.
+			DensityFunction belowCap = DensityFunctions.mul(DensityFunctions.sub(islandTop(islands, layer, mask), y), DensityFunctions.constant(1.0F / 16.0F));
+			return DensityFunctions.min(finalDensity, DensityFunctions.min(aboveUnderside, belowCap));
+		}
+		// 0.9.x and older: a vertical cut at the island's edge, and a gap under the island of the next layer.
+		int altitude = islands.layerAltitude(layer);
 		DensityFunction cap = DensityFunctions.clampedMap(mask, 0.0F, 0.08F, altitude + 4.0F, altitude + 400.0F);
 		if (layer + 1 < islands.layers()) {
-			// Hills must not grow into the island hanging above: below an island of the next layer the
-			// terrain stops LAYER_GAP blocks under its underside, so the layers never merge into pillars.
 			DensityFunction upperMask = islandMask(islands, layer + 1);
 			DensityFunction belowUpper = DensityFunctions.add(
-				DensityFunctions.sub(islandUnderside(islands, layer + 1, upperMask), DensityFunctions.constant(LAYER_GAP)),
+				DensityFunctions.sub(legacyUnderside(islands, layer + 1, upperMask), DensityFunctions.constant(LEGACY_LAYER_GAP)),
 				DensityFunctions.clampedMap(upperMask, -0.06F, 0.0F, 400.0F, 0.0F)
 			);
 			cap = DensityFunctions.min(cap, belowUpper);
 		}
-		DensityFunction aboveUnderside = DensityFunctions.mul(DensityFunctions.sub(y, underside), DensityFunctions.constant(1.0F / 16.0F));
 		DensityFunction belowCap = DensityFunctions.mul(DensityFunctions.sub(cap, y), DensityFunctions.constant(1.0F / 16.0F));
 		DensityFunction insideIsland = DensityFunctions.mul(mask, DensityFunctions.constant(64.0F));
-		DensityFunction shape = DensityFunctions.min(DensityFunctions.min(aboveUnderside, belowCap), insideIsland);
-		return DensityFunctions.min(finalDensity, shape);
+		return DensityFunctions.min(finalDensity, DensityFunctions.min(DensityFunctions.min(aboveUnderside, belowCap), insideIsland));
 	}
 
 	private static Optional<ResourceKey<DensityFunction>> referencedKey(final DensityFunction function) {
