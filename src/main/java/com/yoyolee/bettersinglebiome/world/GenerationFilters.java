@@ -34,8 +34,10 @@ public final class GenerationFilters {
 	/** Replaces the generator's biome generation settings lookup with a filtered one. */
 	public static void installFeatureFilter(final ChunkGenerator generator, final SingleBiomeConfig config) {
 		Map<Holder<Biome>, BiomeGenerationSettings> cache = new ConcurrentHashMap<>();
+		// Shared by all biomes, so a feature is the same object everywhere (feature sorting compares them).
+		EveryLayerPlacement everyLayer = config.islands().filter(islands -> islands.layers() > 1).isPresent() ? new EveryLayerPlacement() : null;
 		Function<Holder<Biome>, BiomeGenerationSettings> getter = biome -> cache.computeIfAbsent(
-			biome, b -> filter(b.value().getGenerationSettings(), config)
+			biome, b -> filter(b.value().getGenerationSettings(), config, everyLayer)
 		);
 		BiomeSource biomeSource = generator.getBiomeSource();
 		ChunkGeneratorAccessor accessor = (ChunkGeneratorAccessor) generator;
@@ -52,7 +54,9 @@ public final class GenerationFilters {
 	 * feature order cycle).
 	 */
 	@SuppressWarnings("unchecked")
-	private static BiomeGenerationSettings filter(final BiomeGenerationSettings original, final SingleBiomeConfig config) {
+	private static BiomeGenerationSettings filter(
+		final BiomeGenerationSettings original, final SingleBiomeConfig config, final @org.jspecify.annotations.Nullable EveryLayerPlacement everyLayer
+	) {
 		// Island lakes sit on rock that carvers would cut through, letting the water fall into the void.
 		boolean carvers = config.carvers() && config.islands().filter(com.yoyolee.bettersinglebiome.world.IslandSettings::water).isEmpty();
 		HolderSet<WorldCarver> carverSet = carvers ? (HolderSet<WorldCarver>) original.getCarvers() : HolderSet.empty();
@@ -77,6 +81,9 @@ public final class GenerationFilters {
 				if (added.step() == step && !disabled && !kept.contains(added.feature())) {
 					kept.add(added.feature());
 				}
+			}
+			if (everyLayer != null) {
+				kept.replaceAll(everyLayer::rewrite);
 			}
 			features.add(kept.size() == set.size() && set.stream().toList().equals(kept) ? set : HolderSet.direct(kept));
 		}

@@ -778,48 +778,41 @@ public class SingleBiomeGameTests {
 		com.yoyolee.bettersinglebiome.custom.preview.PreviewLevel level = new com.yoyolee.bettersinglebiome.custom.preview.PreviewLevel(terrain, registries(helper), 12345L);
 		net.minecraft.world.level.levelgen.placement.PlacementContext context = new net.minecraft.world.level.levelgen.placement.PlacementContext(
 			level, SingleBiomeGenerator.create(config), Optional.empty());
-		net.minecraft.world.level.levelgen.placement.HeightmapPlacement placement =
-			net.minecraft.world.level.levelgen.placement.HeightmapPlacement.onHeightmap(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING);
-		int covered = 0, lowerFound = 0, wrong = 0;
-		for (int x = -256; x < 256; x += 8) {
-			for (int z = -256; z < 256; z += 8) {
-				// Columns with ground in both layers and air between them.
-				int top = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
-				// Below the top island's underside: the first ground under the air gap.
-				int lower = Integer.MIN_VALUE;
-				int y = top - 1;
-				while (y > 0 && !terrain.get(x, y, z).isAir()) {
-					y--;
-				}
-				int gapTop = y;
-				while (y > 0 && terrain.get(x, y, z).isAir()) {
-					y--;
-				}
-				// An open gap reaches up to the upper island's underside (deepest at 152 - 40); a pocket lower
-				// down is a cave in a hill that has grown into the island above, which gets no trees.
-				if (y > 0 && gapTop - y >= 4 && gapTop >= 108 && gapTop < 125) {
-					lower = y + 1;
-				}
-				if (top < 140 || lower < 40) {
-					continue;
-				}
-				final int lowerY = lower;
-				covered++;
+		// Surface features of the world's biomes are placed on every layer (count_on_every_layer).
+		NoiseBasedChunkGenerator generator = SingleBiomeGenerator.create(config);
+		List<net.minecraft.world.level.levelgen.placement.PlacedFeature> vegetation = generator.getBiomeGenerationSettings(biome(helper, Biomes.FOREST))
+			.features().get(net.minecraft.world.level.levelgen.GenerationStep.Decoration.VEGETAL_DECORATION.ordinal()).stream().map(Holder::value).toList();
+		check(helper, vegetation.stream().noneMatch(feature -> com.yoyolee.bettersinglebiome.world.EveryLayerPlacement.rewrite(feature.placement()) != null),
+			"Some vegetation is still placed on the top surface only");
+		check(helper, vegetation.stream().filter(feature -> feature.placement().stream()
+			.anyMatch(net.minecraft.world.level.levelgen.placement.CountOnEveryLayerPlacement.class::isInstance)).count() >= 3,
+			"Trees, grass and flowers should be placed on every layer");
+		net.minecraft.world.level.levelgen.placement.PlacementModifier placement = net.minecraft.world.level.levelgen.placement.CountOnEveryLayerPlacement.of(1);
+		net.minecraft.util.RandomSource random = net.minecraft.util.RandomSource.create(0);
+		int lowerFound = 0, wrong = 0, total = 0;
+		for (int chunkX = -16; chunkX < 16; chunkX++) {
+			for (int chunkZ = -16; chunkZ < 16; chunkZ++) {
 				List<BlockPos> positions = new java.util.ArrayList<>();
-				placement.modify(context, net.minecraft.util.RandomSource.create(0), new BlockPos(x, 0, z), positions::add);
-				check(helper, positions.stream().anyMatch(p -> p.getY() == top), "top surface missing at " + x + "," + z + ": " + positions);
-				if (positions.stream().anyMatch(p -> p.getY() == lowerY)) {
-					lowerFound++;
+				for (int attempt = 0; attempt < 4; attempt++) {
+					placement.modify(context, random, new BlockPos(chunkX * 16, 0, chunkZ * 16), positions::add);
 				}
 				for (BlockPos p : positions) {
-					if (!terrain.get(x, p.getY(), z).isAir() || terrain.get(x, p.getY() - 1, z).isAir()) {
+					total++;
+					if (!terrain.get(p.getX(), p.getY(), p.getZ()).getFluidState().isEmpty()
+						|| terrain.get(p.getX(), p.getY(), p.getZ()).isAir() && !terrain.get(p.getX(), p.getY() - 1, p.getZ()).isAir()) {
+						// On the ground: air (or water) above something solid.
+					} else {
 						wrong++;
+					}
+					// Ground of the lower layer under the upper island (base heights 72 and 152).
+					if (p.getY() > 50 && p.getY() < 108 && level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, p.getX(), p.getZ()) > 140) {
+						lowerFound++;
 					}
 				}
 			}
 		}
-		check(helper, covered > 50, "too few columns with two layers: " + covered);
-		check(helper, lowerFound > covered * 0.9, "lower surface found in " + lowerFound + " of " + covered + " columns");
+		System.out.println("BSB every layer: " + total + " positions, " + lowerFound + " on lower ground under an island");
+		check(helper, lowerFound > 100, "Too little ground under the upper islands gets features: " + lowerFound + " of " + total);
 		check(helper, wrong == 0, wrong + " positions not on a surface");
 		helper.succeed();
 	}
